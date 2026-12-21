@@ -9,7 +9,63 @@ its bracket. Do not turn the lens barrel. Use the same focus, crop, resolution
 and camera mode for later tracking. Disable autofocus and digital stabilization
 in the camera controls if available; the tool does not change those settings.
 
-## Start
+## Selected InnoMaker calibration — December 22, 2026
+
+Use [the versioned fit](../configs/vision/innomaker-1920x1080.json) for the current
+lens and 1920 × 1080 capture mode. It is a copy of the second session's
+`intrinsics.json`, **not** a MuJoCo arm profile. The camera index `0` was local
+to capture; it is not a device identifier. The raw PNGs are local, not needed to
+read the calibration. Do not point `--resume` or `--solve` at `configs/vision/`.
+
+| Local session under `outputs/calibration/` | Views | Corners | Coverage | RMS (px) | Review |
+|---|---:|---:|---:|---:|---|
+| `20261222-004005` | 30 | 1,190 | 23/24 | 0.287 | Missing bottom-right cell |
+| `20261222-004527` | 30 | 1,200 | 24/24 | 0.281 | Selected, no warnings |
+
+Both used the nominal 28 mm square pitch and OpenCV 5.1.0. The selected fit has
+`fx=1240.43`, `fy=1243.59`, `cx=957.93`, `cy=523.07` pixels. Use the full precision
+matrix and all five distortion coefficients from JSON. Focal lengths differed by
+less than 0.24% between runs. The second session's median per-view RMS was 0.238 px.
+Views 7 and 18 were the highest (0.541 and 0.648 px). Omitting them dropped the
+fit RMS to 0.243 px but barely changed the first-session check (0.299 to 0.297 px),
+so all 30 were retained. The estimated board tilts ranged from 1.8° to 30.6°
+(median 9.5°); if recapturing, include more oblique views on both axes.
+
+To reproduce the cross-session check locally, keep the selected intrinsics fixed,
+estimate only board pose per earlier image, and pool squared 2D pixel distances.
+This checks repeatability on the same target, not physical ball-position accuracy.
+Run from the repository root; this reads the earlier session without changing it:
+
+```sh
+uv run --locked --extra vision python - <<'PY'
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from vision.calibration import Session
+
+fit = json.loads(Path('configs/vision/innomaker-1920x1080.json').read_text())
+session = Session.load(Path('outputs/calibration/20261222-004005'))
+assert tuple(fit['size']) == session.size and fit['target'] == session.target.spec
+matrix, distortion = np.array(fit['matrix']), np.array(fit['distortion'])
+errors = []
+for view in session.views:
+    points = session.target.objects[view.ids].astype(float)
+    pixels = view.points.astype(float)
+    ok, rotation, translation = cv2.solvePnP(points, pixels, matrix, distortion)
+    assert ok
+    projected, _ = cv2.projectPoints(points, rotation, translation, matrix, distortion)
+    errors.extend(np.sum((projected.reshape(-1, 2) - pixels)**2, axis=1))
+print(f'{len(errors)} corners, RMS {np.sqrt(np.mean(errors)):.3f} px')
+PY
+```
+
+Expected: `1190 corners, RMS 0.299 px`. Both saved sessions also reproduced their
+original JSON byte for byte when refitted offline on the capture machine.
+
+## Start a new calibration
 
 1. Lay **PRINT-1_charuco-board_A4-landscape.pdf** flat on rigid backing under
    even light. It has 9 x 6 squares, 40 internal corners, 28 mm squares and
