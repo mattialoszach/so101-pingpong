@@ -10,6 +10,9 @@ dependencies = [
     "torch==2.11.0",
 ]
 
+[project.optional-dependencies]
+vision = ["opencv-python==5.1.0.95"]
+
 [tool.uv.sources]
 torch = [{ index = "torch-cpu", marker = "sys_platform == 'linux'" }]
 

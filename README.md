@@ -1,4 +1,19 @@
-# SO-101 ball balancing — Phase 1
+# SO-101 ball balancing
+
+## Phase 2 — wrist camera calibration
+
+Use the printed **PRINT-1 ChArUco** board, not a plain checkerboard. Run from the
+repository root, confirm the wrist camera in the preview, then press **A** for
+guided capture. If necessary, change `--camera 0` to `--camera 1`.
+
+```sh
+uv run --locked --extra vision python -m vision.calibrate --camera 0
+```
+
+See [camera calibration](docs/calibration.md) for print checks, controls, results
+and resuming. This optional tool opens a camera, never the robot.
+
+## Phase 1 — simulation
 
 Headless MuJoCo simulation and state-based PPO. Training uses no rendering, OpenCV,
 camera, robot drivers or hardware access. New training runs use the **measured wooden paddle**
