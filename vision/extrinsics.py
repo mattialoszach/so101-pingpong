@@ -143,20 +143,40 @@ class Ball:
     contour: np.ndarray
     xy_mm: np.ndarray
     inferred_diameter_mm: float
+    axis: np.ndarray
+    sine: float
+
+
+def silhouette_cone(pixels):
+    normalized = cv2.undistortPoints(pixels, MATRIX, DISTORTION).reshape(-1, 2)
+    rays = np.column_stack((normalized, np.ones(len(normalized))))
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    _, vectors = np.linalg.eigh(np.cov(rays.T))
+    axis = vectors[:, 0] * np.sign(vectors[2, 0])
+    angles = np.arccos(np.clip(np.sum(rays * axis, axis=1), -1, 1))
+    return axis, angles
 
 
 def detect_ball(frame, pose):
+    ball, _ = inspect_ball(frame, pose)
+    return ball
+
+
+def inspect_ball(frame, pose):
+    """Return the accepted ball or the largest candidate's first failed check."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (3, 45, 70), (33, 255, 255))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     balls = []
+    rejected = []
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < 5000:
             continue
         left, top, width, height = cv2.boundingRect(contour)
         if min(left, top, SIZE[0] - left - width, SIZE[1] - top - height) < 2:
+            rejected.append((area, "clipped"))
             continue
         patch = hsv[top:top + height, left:left + width]
         orange = cv2.inRange(patch, (3, 60, 70), (33, 255, 255))
@@ -164,27 +184,32 @@ def detect_ball(frame, pose):
         cv2.drawContours(inside, [contour], -1, 255, cv2.FILLED, offset=(-left, -top))
         orange = cv2.bitwise_and(orange, inside)
         if cv2.countNonZero(orange) < 0.2 * area:
+            rejected.append((area, "weak_color"))
             continue
         pixels = contour.reshape(-1, 2).astype(float)
-        normalized = cv2.undistortPoints(pixels, MATRIX, DISTORTION).reshape(-1, 2)
-        rays = np.column_stack((normalized, np.ones(len(normalized))))
-        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
-        _, vectors = np.linalg.eigh(np.cov(rays.T))
-        axis = vectors[:, 0] * np.sign(vectors[2, 0])
-        angles = np.arccos(np.clip(np.sum(rays * axis, axis=1), -1, 1))
+        axis, angles = silhouette_cone(pixels)
         if np.std(angles) > 0.04 * np.mean(angles):
+            rejected.append((area, "shape"))
             continue
         try:
             position = pose.ball_xy(axis)
         except ValueError:
+            rejected.append((area, "plane"))
             continue
         distance = np.linalg.norm(np.r_[position, BALL_Z] - pose.center)
-        radius = float(distance * np.sin(angles.mean()))
-        if abs(radius - RADIUS) < 0.003 and np.linalg.norm(position) < 0.075:
-            balls.append(Ball(contour, position * 1000, 2000 * radius))
+        sine = float(np.sin(angles.mean()))
+        radius = distance * sine
+        if not abs(radius - RADIUS) < 0.003:
+            rejected.append((area, "diameter"))
+        elif not np.linalg.norm(position) < 0.075:
+            rejected.append((area, "outside"))
+        else:
+            balls.append(Ball(contour, position * 1000, 2000 * radius, axis, sine))
     if len(balls) > 1:
         raise ValueError("Multiple balls - remove distractors")
-    return balls[0] if balls else None
+    if balls:
+        return balls[0], None
+    return None, max(rejected, default=(0, "no_candidate"))[1]
 
 
 def validation(balls, targets):
