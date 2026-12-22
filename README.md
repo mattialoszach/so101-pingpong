@@ -1,11 +1,41 @@
 # SO-101 ball balancing
 
+![The same paddle calibration target seen by the real wrist camera and rendered in MuJoCo](assets/report/phase2-wrist-pair.jpg)
+
+The real wrist camera (left) and its MuJoCo counterpart (right) see the same
+printed target. [See the setup, simulation and calibration gallery](docs/gallery.md).
+
 ## Phase 2 — wrist camera and perception
 
-**Start here:** [Phase 2 handoff](docs/phase2.md). Lens calibration is complete.
-The next task is to measure the camera pose relative to the paddle, **not** to
-retrain the controller or repeat lens calibration. The [selected InnoMaker fit](configs/vision/innomaker-1920x1080.json)
-is versioned; the rotated physical grip is not yet the default simulation profile.
+**[Session handoff and next steps](docs/phase2.md#resume-on-the-current-mount).**
+The static comparison is complete: all 16 saved ball images had simulated
+matches. The rendered ball was 5.93% larger in diameter at the median. Next:
+read-only position and velocity tracking, not robot control.
+
+**Wrist camera pose:** the retaped grip passed three-placement repeatability
+in session `20261222-125323`. This is a candidate, not a measured ball-accuracy
+result. After any remount, start a fresh session. Use
+[PADDLE-1](output/pdf/so101-paddle-1-a4.pdf) at actual size and follow the
+[paddle calibration procedure](docs/calibration.md#camera-to-paddle-pose).
+Keep the arm supported and powered off. Replace `HEIGHT_MM` with the measured
+height from black rubber to printed surface:
+
+```sh
+uv run --locked --extra vision python -m vision.calibrate_paddle --camera 0 --thickness-mm HEIGHT_MM
+```
+
+The tool uses the [selected InnoMaker fit](configs/vision/innomaker-1920x1080.json).
+No ball is needed to fit the pose. Use `--preview outputs/extrinsics/SESSION`
+to check free ball motion on an unchanged mount. Absolute ball accuracy is
+unverified. The [retaped MuJoCo wrist profile](configs/wrist-retaped.json)
+is opt-in. Render a distorted target and ball offline, without a camera or robot:
+
+```sh
+uv run --locked --extra vision python -m sim.wrist --profile configs/wrist-retaped.json --output outputs/wrist-retaped
+```
+
+See [real vs simulated views](docs/phase2.md#real-vs-simulated-wrist-views)
+for the comparison workflow. Phase 1 defaults and the frozen policy are unchanged.
 
 ### Recalibrating the lens (optional)
 

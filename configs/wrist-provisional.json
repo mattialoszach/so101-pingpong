@@ -1,0 +1,38 @@
+{
+  "base": "reference",
+  "source": "Phase 2 provisional: width grip, estimated 69 mm jaw datum and compensated level home. Reference dynamics and wrist mass. Two PADDLE-1 placements, no independent ball validation.",
+  "include_reference_wrist_payload": true,
+  "measurements": {
+    "blade_width_mm": 147,
+    "blade_length_mm": 146,
+    "blade_thickness_mm": 9.5,
+    "handle_length_mm": 105,
+    "handle_width_mm": 34,
+    "handle_thickness_mm": 20,
+    "paddle_mass_g": 112,
+    "balance_from_butt_mm": 140,
+    "jaw_tip_from_butt_mm": 69,
+    "ball_diameter_mm": 40,
+    "ball_mass_g": 2.7
+  },
+  "jaw_model": {
+    "tip_depth_mm": 105,
+    "fixed_inner_x_mm": -7.9,
+    "grip_axis": "width"
+  },
+  "wrist_camera": {
+    "status": "provisional",
+    "session": "20261222-014730",
+    "lens": "innomaker-1920x1080.json",
+    "placements": 2,
+    "thickness_mm": 0.1,
+    "rms_px": 2.5828114831813114,
+    "transform": "p_camera_m = R @ p_blade_m + t_m",
+    "R": [
+      [0.9967118270147466, -0.07646601745298647, -0.026804515735332605],
+      [-0.04710562212898281, -0.2776542457447201, -0.9595254974120137],
+      [0.0659287058326463, 0.9576330549823405, -0.2803432498784699]
+    ],
+    "t_m": [-0.013926726623053174, -0.009322778593047011, 0.22121903079985789]
+  }
+}

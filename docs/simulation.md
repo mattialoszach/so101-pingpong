@@ -27,11 +27,47 @@ them. `sim/model.py` resolves the values into SI units before compiling the mode
   No tape mass, joint slippage, or twist was measured or simulated. Confirm alignment
   after taping. The 35 g reference wrist load is a proxy, not an InnoMaker measurement.
 
+## Wrist camera profiles
+
+`configs/wrist-retaped.json` uses the three-placement candidate pose from session
+`20261222-125323`. `configs/wrist-provisional.json` retains the old pre-retape
+camera pose. Both are separate from Phase 1 and use the 34 mm handle width
+and 69 mm contact mark. The old profile used a left fixed jaw and −π/2 home
+roll compensation. For the retaped profile, `fixed_side: right` maps blade X
+to gripper −X, Y to −Z and Z to −Y. The simulated home roll changes by +π/2
+from Phase 1 to keep the same level blade axes. `park_open: true` initializes
+the left moving jaw and its servo target at the simulated upper limit, not a
+measured hardware angle. The visual handle tapers from the 20 mm butt thickness
+into flared wooden shoulders beneath the rubber. The taper and tape outline are
+approximations from the setup photos, not additional measurements. These meshes
+add no mass or collisions and do not move the paddle or wrist camera.
+
+The fixed `wrist` camera is attached
+to `paddle` without an extra body or mass. The 35 g reference payload remains
+a proxy. All commands below are simulation only:
+
+```sh
+uv run --locked python -m sim.eval_policy --controller weights/taped-recovery-100.pt \
+  --profile configs/wrist-retaped.json --episodes 2 --seed 63000
+```
+
+For `p_cv = R @ p_blade + t`, the center is `-R.T @ t`, and the MuJoCo
+right/up/back axes in blade coordinates are the columns of `R.T @ diag(1,-1,-1)`.
+`principalpixel` uses the offset `(size - 1)/2 - [cx,cy]` for the pixel-center
+convention of the pinned renderer. The sensor scale is arbitrary; calibration
+is in pixels. The model camera is pinhole. Only `sim.wrist` renders an overscanned
+3200 × 1800 frustum at native pixel pitch, then inverse-maps the 1920 × 1080
+sensor grid using the five lens coefficients once. Extreme corners where the
+inverse fails the 0.05 px round-trip check are black (about 4.8% of pixels).
+No OpenCV or graphics context is used by headless evaluation. See the
+[comparison and limitations](phase2.md#real-vs-simulated-wrist-views).
+
 ## Control loop
 
 1. `sim/model.py` builds the arm from collision MJCF and a JSON profile. The paddle is a
    jointless child of `gripper`, with an explicit assembly inertia and flat circular
-   contact surface. The gripper command stays zero. The ball is a free hollow sphere.
+   contact surface. The gripper command stays fixed (zero unless parked open)
+   and is not a PPO action. The ball is a free hollow sphere.
 2. `sim/env.py` runs 16 physics steps at 480 Hz per 30 Hz command. Reset perturbs home
    by ±0.03 rad, samples a position uniformly within a 20 mm disk, starts 3 mm above
    contact and adds up to ±0.03 m/s along each world axis.

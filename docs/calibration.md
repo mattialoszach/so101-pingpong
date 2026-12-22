@@ -1,4 +1,135 @@
-# Wrist camera lens calibration
+# Wrist camera calibration
+
+## Camera-to-paddle pose
+
+Use this after the final remount, **not** the lens workflow below. Keep the
+arm supported, level and powered off, with paddle and camera secured. Keep the
+selected InnoMaker focus, field of view and native 1920 × 1080 mode. No robot
+interface is opened. If the mount slips, start a new session.
+
+**No ball is required to measure the camera pose.** The known printed corner
+locations and the selected lens calibration determine the transform. Repeating
+the placement checks consistency, but cannot reveal a common alignment error.
+
+### Preview an existing fit
+
+Use only a session captured **after the last remount**. Session `20261222-125323`
+is the retaped candidate; `20261222-014730` predates the retape. Remove the paper, close any old camera
+window with **Q**, and replace `SESSION` with the new folder name:
+
+```sh
+uv run --locked --extra vision python -m vision.calibrate_paddle --preview outputs/extrinsics/SESSION
+```
+
+The default read-only preview replays the saved target images and uses the live camera
+to overlay the rim and axes. Put the orange ball anywhere on the bare blade.
+Compare the top-down dot with its approximate location: right is +X, toward
+the tip is +Y. No marks, key presses or measurements are needed. Only a ball
+resting on the blade has the assumed center height. This checks gross errors,
+not absolute accuracy. The displayed diameter comes from the measured outline
+and estimated distance, not a second distance measurement. **Q** exits without
+changing the session. To opt in to saving arbitrary steady placements to a
+separate folder, see [wrist comparison](phase2.md#real-vs-simulated-wrist-views).
+
+### Print and align
+
+1. Print [PADDLE-1](../output/pdf/so101-paddle-1-a4.pdf) on flat matte white A4,
+   actual size, no fit or borderless expansion. Both rules must measure 100 mm
+   and black marker sides 26 mm. Reprint if scaled. Cut around the thin outline,
+   including the straight edge toward the handle. Avoid curled edges or glare.
+2. Measure the **total** rubber-to-ink height in mm, including backing and any
+   adhesive under the target. Keep it uniform. Do not include blade thickness.
+3. Set the cross on the handle centerline 178 mm from the butt (73 mm back
+   from the tip on this paddle). Use small tabs of removable tape at the edges
+   if needed to keep the paper flat, clear of the markers. The +Y arrow
+   points away from the handle to the tip; +X is right looking from handle to
+   tip with the black face up. Check side ticks against the edges. The 146 mm
+   circle approximates the 147 × 146 mm blade, not the exact neck contour.
+
+### Capture and check
+
+Replace `HEIGHT_MM` with the measured number. Confirm the preview is the wrist
+camera; quit and change the index if not. The tool rejects other frame sizes.
+
+```sh
+uv run --locked --extra vision python -m vision.calibrate_paddle --camera 0 --thickness-mm HEIGHT_MM
+```
+
+- Once physically aligned, press **Space once** to queue one capture, even during
+  `Hold still` or a fit warning. `QUEUED` waits for a steady frame within limits;
+  you don't need to catch `Ready`. **C** cancels. After each save, remove the
+  paper or ball until the clear prompt goes away. Reposition and press Space
+  again. **U** deletes the last capture. **Q / Esc** exits; saved work persists.
+- Fit error is not a measurement of paper flatness. If it stays high, check
+  even lighting, paper curl and tape near marker corners without turning the
+  lens. **D** saves the unannotated full-resolution frame as `diagnostic-*.png`
+  in the session folder for inspection; it does not count as a capture or
+  cancel a queued shot. The software cannot verify your physical alignment.
+- Capture **three independent seatings**. Lift and realign the target each time,
+  without moving the camera or paddle. Inspect numbered outlines, face axes and
+  nominal rim at both ends. The rim intentionally extends past the flat neck.
+  Check focus, lighting and flatness for high errors. If reseating disagrees,
+  realign; undo an earlier bad seat rather than forcing a fit.
+- The full transform is saved after the second accepted placement. A third
+  placement completes the target workflow and automatically opens free preview.
+  Remove the target; quit with **Q** or try a ball anywhere. There is no need
+  to save ball images.
+
+The printed folder under `outputs/extrinsics/` contains settings, raw
+`capture-NN.png` frames (first three target, optional next ten ball), and `extrinsics.json`
+after capture. `--resume` uses the same camera index and requires the **unchanged**
+mount. `--solve` re-detects from PNGs and prints JSON without writing or opening
+a camera. Both check the saved lens parameters against the selected fit.
+
+```sh
+uv run --locked --extra vision python -m vision.calibrate_paddle --resume outputs/extrinsics/SESSION
+uv run --locked --extra vision python -m vision.calibrate_paddle --solve outputs/extrinsics/SESSION
+```
+
+### Interpreting the result
+
+`status` progresses from `incomplete` to `provisional` after two placements and
+`candidate` after three. Only the optional measured checks can change it to
+`validated` or `failed`. Review the physical setup and images too. No session
+is automatically installed into `configs/`, MuJoCo or the frozen controller.
+
+- `p_camera_m = R @ p_blade_m + t_m` uses the [blade mid-plane frame](simulation.md#custom-profile-conventions)
+  and OpenCV right/down/forward axes. Camera center in blade coordinates is
+  `-R.T @ t_m`. The rubber is at Z = 4.75 mm, printed corners at 4.75 mm plus
+  the measured height and resting sphere centers at 24.75 mm.
+- Eight unique `DICT_4X4_50` markers share geometry with the PDF generator.
+  The detector stretches the shallow view, maps corners back to native pixels
+  and refines there. At least five IDs spanning both ends and sides are required.
+  IPPE candidates are refined with fixed intrinsics and distortion. Require
+  positive depths and a camera above the ball plane on the handle side. Per-seat
+  limits: RMS ≤1.5 px, worst corner ≤3 px. The pooled pose uses all accepted
+  corners. Reseating spread compares the same rays at center and ±50 mm on both
+  axes on the ball-center plane; limits are 2 mm X and 3 mm Y.
+
+### Optional independent accuracy check
+
+Skip this unless you have independently known ball locations, e.g. a measured
+jig that leaves the ball resting on the bare rubber. With three target frames,
+run `--resume outputs/extrinsics/SESSION --check-ball`. The prompts expect center,
+left, right, handle and tip at the saved offset (default 40 mm), twice. Lift the
+ball between checks. Do not use estimated locations or the overlay as ground
+truth. The ball checks never adjust the camera transform.
+
+- The orange silhouette's undistorted unit rays form a cone. Its axis intersects
+  the resting plane at the estimated center XY. Shape, size and position checks
+  reject implausible candidates. Ball frames do **not** fit the transform.
+  `validation` reports `[X, Y]` in mm: measured minus expected bias, population
+  standard deviation and worst absolute error. Require worst X **<3 mm** and
+  worst Y **<5 mm**. This is a stationary check, not motion or latency validation.
+
+To regenerate the versioned vector PDF from the shared geometry (ReportLab is
+not required for capture):
+
+```sh
+uv run --locked --extra vision --with reportlab python -m vision.paddle_target
+```
+
+## Lens calibration (optional)
 
 `vision/calibrate.py` runs the preview and capture controls. `vision/calibration.py`
 detects the target, manages sessions and fits intrinsics and distortion only.

@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
-from sim.model import CONTROL_HZ, JOINTS, PHYSICS_HZ, build_model, load_profile
+from sim.model import CONTROL_HZ, JOINTS, PHYSICS_HZ, build_model, load_profile, set_gripper_home
 
 BIAS_M = np.array([0.003, 0.012])
 DRIFT_M = np.array([0.0015, 0.005])
@@ -68,6 +68,7 @@ class BalanceEnv(gym.Env):
         if np.any(self.home - 0.03 < self.lower) or np.any(self.home + 0.03 > self.upper):
             raise ValueError("home plus reset jitter exceeds joint limits")
         self.data.qpos[self.joints] = self.home
+        set_gripper_home(model, self.data, self.profile)
         mujoco.mj_forward(model, self.data)
         if self.rotation[2, 2] < np.cos(np.deg2rad(2)):
             raise ValueError("paddle not level at home (check mount quaternion and home_rad)")
@@ -117,6 +118,7 @@ class BalanceEnv(gym.Env):
             scale = min(1, self.training_steps / self.push_ramp_steps)
             self.pushes = push_schedule(rng, int(rng.integers(1, 3)), scale * rng.uniform(0.10, 0.25))
         mujoco.mj_resetData(self.model, data)
+        set_gripper_home(self.model, data, self.profile)
         self.target = self.home + rng.uniform(-0.03, 0.03, ACTION_DIM)
         data.qpos[self.joints] = self.target
         data.ctrl[self.actuators] = self.target

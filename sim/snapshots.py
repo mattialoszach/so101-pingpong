@@ -4,14 +4,35 @@ import xml.etree.ElementTree as ET
 
 import mujoco
 import torch
-from PIL import Image
 
 from sim.env import BalanceEnv
 from sim.model import ARM, CONTROL_HZ, model_tree
 from sim.ppo import ActorCritic
 
 
-def visual_model(profile):
+def grip_mesh(assets, name, sections, bevel=1.0):
+    """Join beveled cross sections from butt to blade, retaining the neck's concave outline."""
+    vertices, faces = [], []
+    for along, left, right, height in sections:
+        inset = min(height * bevel, (right - left) / 4)
+        ring = [(right, 0), (right - inset, height), (left + inset, height),
+                (left, 0), (left + inset, -height), (right - inset, -height)]
+        start = len(vertices)
+        count = len(ring)
+        vertices.extend((across, along, above) for across, above in ring)
+        if start:
+            for index in range(count):
+                current = start + index
+                following = start + (index + 1) % count
+                faces.extend([(current - count, current, following), (current - count, following, following - count)])
+    for index in range(1, count - 1):
+        faces.extend([(0, index, index + 1), (start, start + index + 1, start + index)])
+    ET.SubElement(assets, "mesh", name=name,
+                  vertex=" ".join(str(value) for vertex in vertices for value in vertex),
+                  face=" ".join(str(value) for face in faces for value in face))
+
+
+def visual_tree(profile):
     tree = model_tree(profile)
     root = tree.getroot()
     world = tree.find("worldbody")
@@ -48,13 +69,19 @@ def visual_model(profile):
     part("base", "base_so101_v2", shell, "-0.00636471 -8.97657e-09 -0.0024", "0.5 0.5 0.5 0.5")
     part("base", "sts3215_03a_v1", motor, "0.0263353 0 0.0437")
     part("base", "waveshare_mounting_plate_so101_v2", shell, "-0.0309827 -0.000199441 0.0474", "0.5 0.5 0.5 0.5")
-    part("wrist_camera_mount", "wrist_camera_mount_so101_v1", "0.26 0.43 0.34 1", scale="0.001 0.001 0.001")
-    part("wrist_camera", "wrist_camera_so101_v1", motor)
+    if "wrist_camera" not in profile:
+        part("wrist_camera_mount", "wrist_camera_mount_so101_v1", "0.26 0.43 0.34 1", scale="0.001 0.001 0.001")
+        part("wrist_camera", "wrist_camera_so101_v1", motor)
     blade = world.find(".//body[@name='paddle']")
     blade.find("geom").set("rgba", "0.78 0.09 0.04 1")
     radius = profile["paddle"]["radius_m"]
     half = profile["paddle"]["thickness_m"] / 2
-    decorate(blade, "0.085 0.085 0.095 1", type="cylinder", size=f"{radius} 0.00045", pos=f"0 0 {half - 0.0004}")
+    if "wrist_camera" in profile:
+        blade.find("geom").set("rgba", "0 0 0 0")
+        decorate(blade, "0.78 0.09 0.04 1", type="cylinder", size=f"{radius} {half - 0.00045}", pos="0 0 -0.00045")
+        decorate(blade, "0.085 0.085 0.095 1", type="cylinder", size=f"{radius} 0.00045", pos=f"0 0 {half - 0.00045}")
+    else:
+        decorate(blade, "0.085 0.085 0.095 1", type="cylinder", size=f"{radius} 0.00045", pos=f"0 0 {half - 0.0004}")
     if "measurements" in profile:
         measured = profile["measurements"]
         length = measured["handle_length_mm"] / 1000
@@ -62,16 +89,45 @@ def visual_model(profile):
         thickness = measured["handle_thickness_mm"] / 2000
         butt = length + measured["blade_length_mm"] / 2000
         wrap = measured["jaw_tip_from_butt_mm"] / 1000
-        decorate(blade, "0.78 0.54 0.31 1", type="box", size=f"{width} {length/2} {thickness}",
-                 pos=f"0 {length/2-butt} 0")
-        decorate(blade, "0.06 0.065 0.075 1", type="box", size=f"{width+0.001} {wrap/2} {thickness+0.001}",
-                 pos=f"0 {wrap/2-butt} 0")
+        tape = "0.06 0.065 0.075 1"
+        if profile["jaw_model"].get("park_open"):
+            neck = length - butt
+            core = half * 0.65
+            grip_mesh(assets, "tapered_handle", [
+                (-butt, -width, width, thickness),
+                (wrap - butt, -width, width, thickness * 0.85),
+                (neck - 0.017, -width, width, thickness * 0.7),
+                (neck - 0.006, -0.023, 0.023, half),
+                (neck, -0.031, 0.031, core),
+                (neck + 0.009, -0.045, 0.045, core),
+                (neck + 0.018, -0.045, 0.045, core),
+            ])
+            decorate(blade, "0.53 0.51 0.43 1", type="mesh", mesh="tapered_handle")
+            right = profile["jaw_model"].get("fixed_side") == "right"
+            sections = []
+            for along, extra, height in [(-butt, 0.028, thickness + 0.003),
+                                         (wrap - butt - 0.005, 0.009, thickness)]:
+                narrow, wide = width + 0.001, width + extra
+                sections.append((along, -narrow, wide, height) if right else (along, -wide, narrow, height))
+            grip_mesh(assets, "fixed_jaw_tape", sections, bevel=0.15)
+            decorate(blade, tape, type="mesh", mesh="fixed_jaw_tape")
+        else:
+            decorate(blade, "0.78 0.54 0.31 1", type="box", size=f"{width} {length/2} {thickness}",
+                     pos=f"0 {length/2-butt} 0")
+            decorate(blade, tape, type="box", size=f"{width+0.001} {wrap/2} {thickness+0.001}",
+                     pos=f"0 {wrap/2-butt} 0")
     world.find(".//geom[@name='ball_geom']").set("rgba", "1 0.42 0.035 1")
-    return mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    return tree
+
+
+def visual_model(profile):
+    return mujoco.MjModel.from_xml_string(ET.tostring(visual_tree(profile).getroot(), encoding="unicode"))
 
 
 @torch.inference_mode()
 def snapshots(checkpoint, seed):
+    from PIL import Image
+
     torch.set_num_threads(1)
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     policy = ActorCritic()

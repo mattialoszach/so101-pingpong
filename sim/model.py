@@ -9,6 +9,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "configs/reference.json"
 TAPED = ROOT / "configs/taped.json"
+WRIST = ROOT / "configs/wrist-provisional.json"
 ARM = ROOT / "assets/so101/arm.xml"
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 PHYSICS_HZ = 480
@@ -22,9 +23,19 @@ def load_profile(path=REFERENCE):
         measured = profile["measurements"]
         if not all(np.isfinite(value) and value > 0 for value in measured.values()):
             raise ValueError("measurements must be finite and positive")
-        profile["paddle"].update(measured_paddle(measured, profile["jaw_model"]))
+        jaw = profile["jaw_model"]
+        profile["paddle"].update(measured_paddle(measured, jaw))
+        if jaw.get("grip_axis") == "width":
+            right = jaw.get("fixed_side", "left") == "right"
+            profile["home_rad"][JOINTS.index("wrist_roll")] += np.pi / 2 if right else -np.pi / 2
+            half = np.sqrt(0.5)
+            profile["paddle"]["quat_in_gripper_wxyz"] = [0, 0, -half, half] if right else [half, -half, 0, 0]
         profile["ball"] = {"radius_m": measured["ball_diameter_mm"] / 2000,
                            "mass_kg": measured["ball_mass_g"] / 1000}
+    if "wrist_camera" in profile:
+        camera = profile["wrist_camera"]
+        lens = json.loads((Path(path).parent / "vision" / camera["lens"]).read_text())
+        camera.update({key: lens[key] for key in ("size", "matrix", "distortion")})
     validate(profile)
     return profile
 
@@ -50,7 +61,11 @@ def measured_paddle(measured, jaw):
                 + handle_mass * (handle**2 / 12 + (handle_center - balance)**2))
     spread_z = blade_mass * thickness**2 / 12 + handle_mass * handle_thickness**2 / 16
     depth = jaw["tip_depth_mm"] / 1000 + blade_center - contact
-    midplane = jaw["fixed_inner_x_mm"] / 1000 + handle_thickness / 2
+    grip = jaw.get("grip_axis", "thickness")
+    if grip not in ("width", "thickness"):
+        raise ValueError("grip_axis must be width or thickness")
+    span = handle_width if grip == "width" else handle_thickness
+    midplane = jaw["fixed_inner_x_mm"] / 1000 + span / 2
     return {
         "radius_m": min(width, length) / 2,
         "thickness_m": thickness,
@@ -72,6 +87,27 @@ def validate(profile):
         raise ValueError("describe the source of this profile")
     if not isinstance(profile.get("include_reference_wrist_payload", True), bool):
         raise ValueError("include_reference_wrist_payload must be a boolean")
+    jaw = profile.get("jaw_model", {})
+    if "fixed_side" in jaw and (jaw.get("grip_axis") != "width" or jaw["fixed_side"] not in ("left", "right")):
+        raise ValueError("fixed_side must be left or right for a width grip")
+    if not isinstance(jaw.get("park_open", False), bool):
+        raise ValueError("park_open must be a boolean")
+    if "wrist_camera" in profile:
+        camera = profile["wrist_camera"]
+        rotation = np.asarray(camera["R"], dtype=float)
+        if (rotation.shape != (3, 3) or not np.allclose(rotation.T @ rotation, np.eye(3), atol=1e-7)
+                or not np.isclose(np.linalg.det(rotation), 1)):
+            raise ValueError("wrist_camera R must be a proper rotation")
+        center = -rotation.T @ vector(camera["t_m"], 3, "camera translation")
+        if center[1] >= 0 or center[2] <= 0:
+            raise ValueError("expected a camera above the black face on the handle side")
+        size = vector(camera["size"], 2, "camera resolution")
+        matrix = np.asarray(camera["matrix"], dtype=float)
+        if (min(size) <= 0 or not np.array_equal(size, size.astype(int)) or matrix.shape != (3, 3)
+                or not np.isfinite(matrix).all() or min(matrix[0, 0], matrix[1, 1]) <= 0
+                or not np.array_equal(matrix[2], [0, 0, 1]) or matrix[0, 1] or matrix[1, 0]):
+            raise ValueError("invalid wrist camera intrinsics")
+        vector(camera["distortion"], 5, "camera distortion")
     if "ball" in profile:
         for key in ("radius_m", "mass_kg"):
             if not np.isfinite(profile["ball"][key]) or profile["ball"][key] <= 0:
@@ -133,6 +169,17 @@ def model_tree(profile):
     ET.SubElement(blade, "geom", name="paddle_blade", type="cylinder", group="3",
                   size=f"{paddle['radius_m']} {paddle['thickness_m'] / 2}",
                   friction=fields("friction"), condim="4", solref="0.004 1")
+    if "wrist_camera" in profile:
+        camera = profile["wrist_camera"]
+        rotation = np.array(camera["R"])
+        center = -rotation.T @ camera["t_m"]
+        matrix = np.array(camera["matrix"])
+        size = np.array(camera["size"], dtype=int)
+        principal = (size - 1) / 2 - matrix[:2, 2]
+        ET.SubElement(blade, "camera", name="wrist", mode="fixed", ipd="0",
+                      pos=" ".join(map(str, center)), xyaxes=" ".join(map(str, np.r_[rotation[0], -rotation[1]])),
+                      resolution=" ".join(map(str, size)), sensorsize=" ".join(map(str, size / 1000)),
+                      focalpixel=f"{matrix[0, 0]} {matrix[1, 1]}", principalpixel=f"{principal[0]} {principal[1]}")
     servo = profile["servo"]
     for index, joint in enumerate(JOINTS):
         actuator = tree.find(f"actuator/position[@name='{joint}']")
@@ -141,6 +188,13 @@ def model_tree(profile):
         for gain in ("kp", "kv"):
             actuator.set(gain, str(servo[gain][index]))
     return tree
+
+
+def set_gripper_home(model, data, profile):
+    if profile.get("jaw_model", {}).get("park_open", False):
+        opening = model.joint("gripper").range[1]
+        data.joint("gripper").qpos[0] = opening
+        data.actuator("gripper").ctrl[0] = opening
 
 
 def build_model(profile):
