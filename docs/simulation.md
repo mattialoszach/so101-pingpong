@@ -2,6 +2,10 @@
 
 ## Taped paddle
 
+This is the **Phase 1** grip used for training. The [new physical grip](phase2.md#physical-setup)
+rotates the paddle relative to the jaws and uses a reported 69 mm contact mark.
+Do not treat the diagram or the 66 mm profile below as the current hardware pose.
+
 `configs/taped.json` contains the approximate measurements in mm and g. It inherits the
 reference servo, friction, home, grip rotation and randomization settings without copying
 them. `sim/model.py` resolves the values into SI units before compiling the model.

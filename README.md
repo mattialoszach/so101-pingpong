@@ -1,6 +1,13 @@
 # SO-101 ball balancing
 
-## Phase 2 — wrist camera calibration
+## Phase 2 — wrist camera and perception
+
+**Start here:** [Phase 2 handoff](docs/phase2.md). Lens calibration is complete.
+The next task is to measure the camera pose relative to the paddle, **not** to
+retrain the controller or repeat lens calibration. The [selected InnoMaker fit](configs/vision/innomaker-1920x1080.json)
+is versioned; the rotated physical grip is not yet the default simulation profile.
+
+### Recalibrating the lens (optional)
 
 Use the printed **PRINT-1 ChArUco** board, not a plain checkerboard. Run from the
 repository root, confirm the wrist camera in the preview, then press **A** for
@@ -27,7 +34,7 @@ for regression checks, not used to initialize training. Its SHA-256 is
 See `LICENSE.reference` for upstream code and weights, and `assets/so101/README.md`
 for model provenance and modifications.
 
-## Quick start
+### Simulation quick start
 
 Phase 1 is complete in simulation. The selected policy balances on the measured
 paddle using noisy simulated positions, **not** camera images. It is not a hardware
@@ -43,7 +50,7 @@ training. Omit `--episodes 2` for 200 trials. To avoid local simulation, use the
 [Modal workflow](docs/training.md#modal). Without `--controller`, evaluation runs
 the upstream regression policy, **not** the selected taped-paddle model.
 
-## Results and navigation
+### Simulation results and navigation
 
 | Held-out simulation | Baseline 1,050 | Recovery 100 |
 |---|---:|---:|
@@ -62,7 +69,7 @@ home pose restored 97%. The actual mounting angle is unknown.
 - [Experiments](docs/experiments.md): run history, seed sets, benchmark results, limitations and handoff.
 - [Checkpoint hashes](weights/SHA256SUMS): verify with `shasum -a 256 -c weights/SHA256SUMS` from the repository root.
 
-`outputs/` is local scratch space for logs, optimizer states, images and raw evaluation
-records. Those files, user photographs and credentials are not required to evaluate
-the four versioned policies. No camera calibration, perception model or hardware
-integration is part of this phase.
+`outputs/` contains local logs, checkpoints, raw calibration images and evaluation
+records. These are not versioned; keep the calibration sessions for offline refitting.
+They are not required to evaluate the four versioned policies. Phase 1 does not
+consume camera images or control hardware.

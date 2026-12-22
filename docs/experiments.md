@@ -127,6 +127,9 @@ mass changes. Nominal dynamics and rewards were also compared to the pinned sour
 
 ## Handoff to later phases
 
+**Update:** [Phase 2](phase2.md) records the completed lens calibration, revised
+physical grip and preliminary transfer check. The following is the original Phase 1 plan.
+
 Keep the controller frozen while validating perception. Calibrate the InnoMaker
 intrinsics and distortion, check CAD-derived extrinsics against real images, and
 validate estimated blade-plane positions against known points. Keep the same metre
