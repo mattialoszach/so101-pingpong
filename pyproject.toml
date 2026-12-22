@@ -12,6 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vision = ["opencv-python==5.1.0.95"]
+hardware = ["pyserial==3.5", "rustypot==1.13.1"]
 
 [tool.uv.sources]
 torch = [{ index = "torch-cpu", marker = "sys_platform == 'linux'" }]
