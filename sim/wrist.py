@@ -77,15 +77,16 @@ def scene(profile, render_size):
     return model, data
 
 
-def render(renderer, data, mapping, xy_mm=None):
+def render(renderer, data, mapping, xy_mm=None, *, height_m=None):
     model = renderer.model
     blade = data.body("paddle")
     ball = data.joint("ball_joint").qpos[:3]
     if xy_mm is None:
         ball[:] = [0, 0, -1]
     else:
-        height = model.geom("paddle_blade").size[1] + model.geom("ball_geom").size[0]
-        ball[:] = blade.xpos + blade.xmat.reshape(3, 3) @ np.r_[np.array(xy_mm) / 1000, height]
+        if height_m is None:
+            height_m = model.geom("paddle_blade").size[1] + model.geom("ball_geom").size[0]
+        ball[:] = blade.xpos + blade.xmat.reshape(3, 3) @ np.r_[np.array(xy_mm) / 1000, height_m]
     mujoco.mj_forward(model, data)
     options = mujoco.MjvOption()
     options.geomgroup[2] = int(xy_mm is None)
