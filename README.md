@@ -94,6 +94,32 @@ uv run --locked --extra vision python -m vision.calibrate --camera 0
 See [camera calibration](docs/calibration.md) for print checks, controls, results
 and resuming. This optional tool opens a camera, never the robot.
 
+## Phase 3 — controller dry run and follower calibration
+
+Run the [30 Hz controller dry run](docs/phase3.md) with the retaped wrist
+camera rendered in MuJoCo, the trained estimator, frozen PPO and provisional
+joint limits. No physical devices are opened. Omit `--dashboard` for headless use.
+
+```sh
+uv run --locked --extra vision python -m hardware.dry_run sim --seed 81000 --dashboard
+```
+
+Only MuJoCo receives actions. Recording replay and read-only shadow mode
+log one-step proposals. Live shadow requires a measured two-axis level pose
+and direction evidence for all five joints. No hardware actuation is implemented.
+
+Run `uv run --locked python -m hardware.calibration` to inspect the saved
+LeRobot `my_awesome_follower_arm` calibration **offline**. The loader uses
+only the five arm joints (IDs 1–5), never the gripper (ID 6). It does not
+open a port, write calibration or move motors.
+
+The [read-only hardware check](docs/calibration.md#read-only-arm-check) matched
+all five motors on December 22. The second supported pose was stable and away
+from saved range boundaries. The [offline pose comparison](docs/calibration.md#offline-comparison-with-the-retaped-model)
+tests a hypothetical leveled version in simulation only. The observation is
+not a verified level pose or a motion target. [Direction checks](docs/calibration.md#offline-direction-check)
+are offline. No hardware motion or policy deployment is enabled.
+
 ## Phase 1 — simulation
 
 Headless MuJoCo simulation and state-based PPO. Training uses no rendering, OpenCV,

@@ -1,4 +1,147 @@
-# Wrist camera calibration
+# Wrist camera and follower calibration
+
+## Reusing the follower motor calibration
+
+For the same physical follower with unchanged motors, horn indexing and motor
+settings, start with the existing LeRobot file. No calibration sweep is needed
+just because the gripper is excluded. The default path on the capture Mac is
+`~/.cache/huggingface/lerobot/calibration/robots/so_follower/my_awesome_follower_arm.json`.
+Use `uv run --locked python -m hardware.calibration --file PATH` for another
+location. This checks the file only, not the attached robot.
+
+`load_arm_calibration` selects shoulder pan, shoulder lift, elbow flex, wrist
+flex and wrist roll in that order, requiring IDs 1–5. Keep the original file
+intact. Exclude ID 6 from reads, writes, configuration and torque operations;
+do not use a six-motor connection or broadcast commands. Skipping a gripper
+action alone is insufficient. The taped jaw must stay clear without actuation.
+
+Before motion, verify the five stored offsets and ranges against the actual
+motors with a read-only check. Stop on a mismatch rather than writing the
+file back automatically. The saved ticks do not establish MuJoCo joint zeros,
+directions, the level paddle pose or safe travel with the taped assembly.
+
+### Read-only arm check
+
+This is a separate opt-in tool, not the camera workflow. Support the arm
+mechanically, remove the ball, keep the jaw clear and close other motor
+programs. Do not rely on servo torque for support. Verify the follower adapter
+serial number against your setup. Listing USB adapters does not open them:
+
+```sh
+uv run --locked --extra hardware python -m serial.tools.list_ports -v
+uv run --locked --extra hardware python -m hardware.check_arm --serial USB_SERIAL
+```
+
+Replace `USB_SERIAL` with the follower's `SER=` value, not a port name.
+The checker requires one matching `1A86:55D3` adapter. It uses individual
+STS3215 register reads at 1 Mbaud on IDs 1–5 only. It never calls LeRobot's
+six-motor connect/configure routine, scans the servo bus, enables or disables
+torque, writes registers or sends motion commands. It checks model, ID,
+torque off, position mode, homing offset and both position limits before and
+after 21 position samples. Drive direction is not verified by those reads.
+On a mismatch or device error it stops without trying to repair the arm.
+
+The December 22 run `outputs/hardware/20261222-134655-746377-observation.json`
+matched all five motors. Median ticks in arm order were 1851, 942, 3094,
+2151, 2913 with zero spread. Elbow flex was 3094 against a saved maximum of
+3096. **This is an observation, not a home pose or a command.** A saved range
+boundary need not be a mechanical stop. Do not drive toward it.
+
+The subsequent supported pose is in
+`outputs/hardware/20261222-135026-438434-observation.json`. All 21 samples
+read [1902, 1732, 2340, 2060, 2967] ticks in arm order. The smallest margin
+was 756 ticks at the elbow. All five calibrations matched and torque was off
+at both checks. The operator subsequently reported a phone level reading of
+**0°**. Keep this as the working reference for offline comparisons. The app
+axes, precision and exact pose at measurement were not recorded, so this is
+not a synchronized two-axis level candidate. Leave the original report intact.
+There is no need to keep holding or recreate this pose for offline work.
+
+### Offline comparison with the retaped model
+
+```sh
+uv run --locked python -m sim.check_pose outputs/hardware/20261222-135026-438434-observation.json --episodes 40
+```
+
+Omit `--episodes` for geometry and static loads only. This rechecks the saved samples and
+calibration without opening a port. It assumes direct joint signs, zero at
+each saved range midpoint and 360° per 4095 ticks. The recorded positions
+already include the motor offsets. This convention is **not** a measured
+mapping to the model. It predicts −11.73° across and −10.99° along (16.18°
+total) for the second observation, outside the simulator's 2° home check.
+Do not use these angles to adjust the arm. A disagreement with a physical
+level can reflect joint zeros, directions, base alignment or the taped mount.
+
+The optional paired test uses the frozen recovery policy **only on two level
+simulations**. The proxy keeps the inferred pan, lift and elbow, with simulated
+wrist flex and roll chosen to preserve the nominal blade level. No profile is
+written. Across seeds 63000–63039, delays 0–4 ticks, 10 seconds and no pushes,
+the retaped home succeeded 194/200 times and the leveled proxy 195/200, with
+no numerical instability. This tests the change in arm posture, not operation
+at the inferred tilt, camera feedback or real motor response.
+
+At rest without ball contact, the model estimates shoulder lift and elbow
+gravity loads of 0.61 and 0.85 N·m at retaped home versus 0.79 and 0.93 N·m
+at the leveled proxy. The nominal simulation pose has lower modeled loads,
+but neither is a verified hardware target. These are absolute gravity moments
+using the reference payload, not measured servo loads or available torque.
+
+### Recording a level candidate
+
+With power disconnected and the assembly supported, use a comfortable
+mid-travel pose away from the joint ends. Never force a joint or disturb the
+taped grip. Secure the support before restoring power for readback. Use an
+independent inclinometer on the black face in both directions: across the
+blade and along the handle-to-tip axis. The wrist camera moves with the
+paddle and cannot verify level relative to gravity from the paddle alone.
+Keep the pose unchanged while recording. Looking from the handle toward the
+tip with the black face up, use positive across when the right edge is higher
+and positive along when the tip is higher. Use actual signed readings, not
+guesses or the simulated home:
+
+```sh
+uv run --locked --extra hardware python -m hardware.check_arm --serial USB_SERIAL \
+  --level-deg ACROSS_DEG ALONG_DEG
+```
+
+Without the two measurements the tool saves only an observation. It also
+rejects a candidate if either tilt exceeds 0.5° in magnitude, any joint spans
+more than 4 ticks, or any sample is less than 60 ticks inside either saved
+boundary (including the wrist wrap). These are conservative screening rules,
+not validated safety limits. Each report goes to a new file in
+`outputs/hardware/`; no calibration or simulation configuration is updated.
+A candidate is only a physical reference. Check axis signs, clearances,
+servo response and safe limits separately before any powered motion.
+
+### Offline direction check
+
+`hardware.check_direction` consumes **three new** `hardware.check_arm` reports
+with the same adapter serial, in order: supported start, one independently
+observed joint displacement, supported return. Do not use the two historical
+poses: several joints changed and the first was too close to a boundary. No
+need to recreate the saved reference. Only reposition with power disconnected,
+the arm securely supported and the taped assembly clear. Skip any axis that
+cannot be isolated safely. Use the read-only procedure above for each stationary
+snapshot. No ball or gripper movement is involved.
+
+```sh
+uv run --locked python -m hardware.check_direction wrist_roll positive BEFORE.json CHANGED.json RETURNED.json
+```
+
+`positive` describes the **observed physical direction in the model**, not a
+guess from tick changes. Around the nominal level, extended configuration,
+positive pan is clockwise seen from above. Positive lift, elbow and wrist flex
+each pitch the tip down with the other joints fixed. Positive roll raises the
+right edge looking from handle to tip. Use `negative` for the opposite.
+The tool checks stability, calibration, range margin, time order and return;
+it rejects other joint shifts over 4 ticks and compares displacements of
+12–120 ticks only. These are data quality screens, not travel instructions.
+The provisional sign depends on the operator's direction label. It does not
+establish zeros, safe limits, servo response or clearance. No physical signs
+have been confirmed yet. There is no motor writer or automatic homing routine.
+
+Keep the original reports for the [offline evidence check](phase3.md#arm-verification-handoff).
+No ball is needed to verify the level reference or joint directions.
 
 ## Camera-to-paddle pose
 
