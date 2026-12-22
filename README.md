@@ -7,10 +7,54 @@ printed target. [See the setup, simulation and calibration gallery](docs/gallery
 
 ## Phase 2 — wrist camera and perception
 
-**[Session handoff and next steps](docs/phase2.md#resume-on-the-current-mount).**
-The static comparison is complete: all 16 saved ball images had simulated
-matches. The rendered ball was 5.93% larger in diameter at the median. Next:
-read-only position and velocity tracking, not robot control.
+**[Neural estimator and closed-loop results](docs/phase2.md#neural-estimator-and-camera-feedback).**
+`weights/retaped-estimator.pt` was trained from scratch on simulated detections,
+not on real images or upstream weights. In 20 paired simulation runs, the frozen
+controller balanced for 10 s in 20 with neural estimates and 17 with geometry.
+These are four starts at five command delays, **not** a hardware success rate.
+Try both with rendered wrist images, without a camera or robot:
+
+```sh
+uv run --locked --extra vision python -m sim.eval_camera --episodes 1
+```
+
+**Interactive MuJoCo demo** (macOS; use `python` instead of `mjpython` elsewhere):
+
+```sh
+uv run --locked --extra vision mjpython -m sim.live_camera
+```
+
+Focus the window and press **Enter** for a new randomized 10-second episode,
+**Space** to pause/resume, **N** for an extra simulated push, **Q** to exit.
+The inset shows the rendered wrist input. The retaped model uses the neural
+estimator and frozen PPO, not true ball state. Each episode samples 0–4 ticks
+of command delay, physics and starting state. Two pushes are scheduled by
+default; use `--nudges 0` for undisturbed trials or `--seed 42` to repeat a
+sequence. Restarting mid-run skips it without counting a failure.
+
+**[Read-only tracking trials](docs/phase2.md#read-only-tracking).** With the
+retaped mount unchanged, support the arm level, **power it off**, remove the
+paper and start with the empty black face. Confirm the wrist view, then press
+**Space** to log each trial. **Q** exits early. Use the second command with
+the ball stationary. The tracker never opens a robot interface or loads a
+policy. Add `--estimator weights/retaped-estimator.pt` for neural XY; the
+default remains geometry. Raw image recording is opt-in.
+
+```sh
+uv run --locked --extra vision python -m vision.track_ball --camera 0 --trial empty --seconds 5
+uv run --locked --extra vision python -m vision.track_ball --camera 0 --trial stationary
+```
+
+Review `outputs/tracking/` before slow rolls. XY and velocity assume contact
+with the rubber. The [5.93% size gap](docs/phase2.md#diameter-investigation)
+persists without the renderer. No scale correction was applied. The stationary
+trial detected 591/591 frames. The [first roll](docs/phase2.md#first-live-roll)
+located periodic waits inside camera reads. Latency and physical accuracy remain unverified.
+For a camera-free check:
+
+```sh
+uv run --locked --extra vision python -m sim.check_tracking
+```
 
 **Wrist camera pose:** the retaped grip passed three-placement repeatability
 in session `20261222-125323`. This is a candidate, not a measured ball-accuracy

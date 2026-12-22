@@ -38,6 +38,8 @@ On the right, the simulated neck now tapers beneath the rubber instead of
 blocking the bottom of the ball. Across the 16 saved pairs, the rendered ball
 was **5.93% larger in diameter** at the median. Each render uses the position
 estimated from its real image, so this is a size comparison, not an XY accuracy test.
+The [diameter investigation](phase2.md#diameter-investigation) compares those
+same outlines with an analytic projection and all three target placements.
 
 ---
 

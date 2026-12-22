@@ -30,6 +30,8 @@ not absolute accuracy. The displayed diameter comes from the measured outline
 and estimated distance, not a second distance measurement. **Q** exits without
 changing the session. To opt in to saving arbitrary steady placements to a
 separate folder, see [wrist comparison](phase2.md#real-vs-simulated-wrist-views).
+For timestamped XY, velocity and dropout logs on the unchanged retaped mount,
+use [read-only tracking](phase2.md#read-only-tracking) instead of preview.
 
 ### Print and align
 
