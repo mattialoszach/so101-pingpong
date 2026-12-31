@@ -22,7 +22,7 @@ import cv2
 
 from hardware.calibration import ARM_JOINTS, DEFAULT_FILE
 from hardware.check_arm import MAX_SPREAD, follower_port, read, verify
-from hardware.control import IDLE_GAP_S, LATE_FRAME_S, LATE_SPACING_S, LIMITS, ball_ready, PERIOD, TICK_RAD, Controller, Stop, check_time, load_models
+from hardware.control import FAST_LIMITS, IDLE_GAP_S, LATE_FRAME_S, LATE_SPACING_S, LIMITS, ball_ready, PERIOD, TICK_RAD, Controller, Stop, check_time, load_models
 from hardware.dry_run import dashboard
 from hardware.guided import guided_start
 from hardware.reference import DEFAULT_START, default_session
@@ -415,7 +415,7 @@ def control(follower, camera, controller, clock, args, goal, log, totals):
                     raise Stop("Arm left the corrected level pose before activation")
             command = controller.update(frame, captured, angles, measured, clock.now, record, armed=armed)
             if command is not None:
-                goals = evidence.preview_ticks(record["proposed_offset_ticks"])
+                goals = evidence.preview_ticks(record["proposed_offset_ticks"], args.limits)
                 now = clock.now()
                 check_time(now, captured, measured)
                 if now > deadline:
@@ -451,13 +451,14 @@ RETURN_STEP = 2          # ticks per joint per period on the slow return to leve
 RETURN_GAP = 60          # ticks: the arm must follow the return closely
 
 
-def healthy(follower, check_alarms):
+def healthy(follower, check_alarms, limits=LIMITS):
     """After a stop: can the session safely offer another attempt with torque on?"""
     evidence = follower.evidence
     try:
         ticks, _ = follower.sample(1)
         offsets = [evidence.signs[joint] * (ticks[joint] - evidence.home[joint]) * TICK_RAD for joint in ARM_JOINTS]
-        if any(abs(offset) > LIMITS.offset_rad for offset in offsets):
+        room = [LIMITS.offset_rad] * 3 + [limits.offset_rad] * 2
+        if any(abs(offset) > most for offset, most in zip(offsets, room)):
             return False, "arm outside the joint envelope"
         if check_alarms:
             for joint in ARM_JOINTS:
@@ -571,7 +572,7 @@ def run(follower, camera, make_controller, operator, clock, args, log, totals):
                     totals["coasted_frames"] += controller.coasted_frames
                 first = False
                 totals.setdefault("first_stop", reason)
-                ok, problem = healthy(follower, args.mode == "arm")
+                ok, problem = healthy(follower, args.mode == "arm", args.limits)
                 totals["attempts"].append(dict(reason=reason, commands=totals["commands"] - commands,
                                                late_frames=controller.late_frames,
                                                coasted_frames=controller.coasted_frames,
@@ -644,7 +645,8 @@ def rehearsal_session(args, controller, log, totals):
         totals["sim"] = world.summary()
 
 
-def wrist_options(args):
+def wrist_options(args, trained_gains=None):
+    """`trained_gains`: a learned policy needs the motion filter it was trained with."""
     from dataclasses import replace
 
     from hardware.wrist_control import gains_from
@@ -653,7 +655,7 @@ def wrist_options(args):
     from sim.wrist_env import tilt_matrix
     from vision.tracking import PROFILE
 
-    gains = gains_from(json.loads(args.gains.read_text())["gains"])
+    gains = gains_from(trained_gains or json.loads(args.gains.read_text())["gains"])
     if args.camera_delay_periods:
         gains = replace(gains, delay=args.camera_delay_periods)
     options = dict(tilt=tilt_matrix(BalanceEnv(load_profile(PROFILE))), gains=gains)
@@ -672,12 +674,12 @@ def confirm(args):
     print("  - Tested physical motor-power cutoff within reach. Q, Esc and Ctrl+C are NOT emergency stops.")
     print("  - Base secured. Arm resting unchanged on its support. Ball off the paddle.")
     print("  - People, cables and the taped jaw clear of the arm. No other motor program running.")
-    print(f"  - At most ±{LIMITS.target_offset_rad} rad per joint around the level pose, "
+    print(f"  - At most ±{args.limits.target_offset_rad} rad per joint around the level pose, "
           + (f"{args.seconds} s of control." if args.seconds else "NO TIME LIMIT: Q or Esc ends the run."))
     print(f"  - Controller: {args.controller}")
     print("  - After Open camera: place ball, withdraw hands, then press SPACE in the camera window.")
     if args.window is not None:
-        args.window.authorize(LIMITS.target_offset_rad)
+        args.window.authorize(args.limits.target_offset_rad)
     elif input("Type BALANCE for the powered session: ") != "BALANCE":
         raise SystemExit("Canceled before opening the port.")
     for event in (signal.SIGTERM, signal.SIGHUP):
@@ -709,8 +711,10 @@ def arguments():
                      help="training servo model, or pitch joints fitted to the December 23 sag runs")
     for mode in (arm, sim):
         mode.add_argument("--controller", choices=("policy", *CONTROLLERS), default="policy",
-                          help="policy: trained, five joints. On two wrist joints: wrist (classic), rl-filter or rl-history (learned)")
-        mode.add_argument("--gains", type=Path, default=Path("configs/wrist-gains.json"), help="for --controller wrist")
+                          help="policy: trained, five joints. On two wrist joints: wrist (classic), rl-* (learned; "
+                               "rl-fast moves farther and faster)")
+        mode.add_argument("--gains", type=Path, default=Path("configs/wrist-gains-neck.json"),
+                          help="for --controller wrist")
         mode.add_argument("--camera-delay-periods", type=int, choices=range(1, 7),
                           help="wrist: measured image age in 33 ms periods (default: the tuned value)")
         mode.add_argument("--right-low", type=float, help="wrist: degrees the right side is low, seen from the handle")
@@ -749,6 +753,7 @@ def arguments():
         parser.error("Choose either --wiggle or --identify")
     wrist = args.controller != "policy" or args.wiggle
     args.wrist_pd = (WRIST_P, WRIST_D) if wrist else None
+    args.limits = FAST_LIMITS if (CONTROLLERS.get(args.controller) or (None, None, False))[2] else LIMITS
     if wrist and args.gain < WRIST_P:
         parser.error(f"The wrist runs at P={WRIST_P}; use --gain 96 for the other joints")
     if args.mode == "sim":
@@ -790,7 +795,7 @@ def main():
     folder = args.output or Path("outputs/deploy") / datetime.now().strftime(f"%Y%m%d-%H%M%S-%f-{args.mode}")
     settings = dict(mode=args.mode, seconds=args.seconds, joints=ARM_JOINTS, hz=CONTROL_HZ, motor_output=args.mode == "arm",
                     start_tolerance_ticks=args.start_tolerance, hold_tolerance_ticks=HOLD_TICKS, torque_limit=TORQUE_LIMIT, goal_speed=GOAL_SPEED,
-                    acceleration=ACCELERATION, idle_gap_s=IDLE_GAP_S, late_frame_s=LATE_FRAME_S, late_spacing_s=LATE_SPACING_S, limits=asdict(LIMITS), calibration_session=SESSION,
+                    acceleration=ACCELERATION, idle_gap_s=IDLE_GAP_S, late_frame_s=LATE_FRAME_S, late_spacing_s=LATE_SPACING_S, limits=asdict(args.limits), calibration_session=SESSION,
                     correct_sag=args.correct_sag, position_gain=args.gain, gain_joints=GAIN_JOINTS, substeps=args.substeps, predict_ms=args.predict_ms)
     if args.mode == "arm":
         evidence = args.evidence
@@ -803,9 +808,10 @@ def main():
         wrist = args.controller != "policy"
         actor, estimator, settings["weights"] = load_models(None if wrist else args.policy)
         if wrist:
-            options = wrist_options(args)
+            learned, trained_gains, hashes = load_actor(args.controller)
+            options = wrist_options(args, trained_gains)
             options["wait_for_ball"] = args.lost_ball == "wait"
-            options["actor"], options["mode"], hashes = load_actor(args.controller)
+            options.update(learned)
             settings["weights"].update(hashes)
             settings["wrist"] = dict(controller=args.controller, lost_ball=args.lost_ball, gains=asdict(options["gains"]), right_low_deg=args.right_low, tip_low_deg=args.tip_low)
 

@@ -6,32 +6,36 @@ not end the run: the motion filter predicts through it.
 """
 import numpy as np
 
-from hardware.control import HISTORY, LIMITS, Controller, Stop, checked_digest
+from hardware.control import FAST_LIMITS, HISTORY, LIMITS, Controller, Stop, checked_digest
 from hardware.wrist_control import WristController
 
 WRIST_P, WRIST_D = 64, 32
 RESUME_MM, RESUME_M_S = 55.0, 0.3        # after a lost ball: seen this close and this slow for HISTORY images in a row
-CONTROLLERS = {"wrist": None, "rl-filter": "wrist-rl-filter.pt", "rl-history": "wrist-rl-history.pt"}
+# name: (file in weights/, observation, wide limits); None is the classic controller
+CONTROLLERS = {"wrist": None, "rl-filter": ("wrist-rl-filter.pt", "filter", False),
+               "rl-history": ("wrist-rl-history.pt", "history", False),
+               "rl-smooth": ("wrist-rl-smooth.pt", "hybrid", False), "rl-fast": ("wrist-rl-fast.pt", "hybrid", True)}
 
 
 def load_actor(name):
-    """(actor, mode, hashes) of a learned wrist policy, or None and no hashes for the classic controller."""
+    """Session options of a learned wrist policy, its filter gains and hashes; empty for the classic controller."""
     if CONTROLLERS[name] is None:
-        return None, None, {}
+        return {}, None, {}
     import torch
 
     from sim.model import ROOT
     from sim.ppo import ActorCritic
     from sim.wrist_policy import size
 
-    path = ROOT / "weights" / CONTROLLERS[name]
+    file, mode, fast = CONTROLLERS[name]
+    path = ROOT / "weights" / file
     digest = checked_digest(path)
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    if name != f"rl-{saved['mode']}":
-        raise Stop(f"{path.name} holds a {saved['mode']} policy")
+    if (saved["mode"], saved.get("fast", False)) != (mode, fast):
+        raise Stop(f"{path.name} does not hold the expected policy")
     model = ActorCritic(size(saved["mode"]), 2)
     model.load_state_dict(saved["model"])
-    return model.eval().actor, saved["mode"], {path.name: digest}
+    return dict(actor=model.eval().actor, mode=mode, fast=fast), saved["gains"], {path.name: digest}
 
 
 def lean_acceleration(right_low_deg, tip_low_deg):
@@ -46,10 +50,14 @@ class WristSession(Controller):
     max_coast = 8                       # periods without a detection (0.27 s) before the ball counts as lost
     coast_per_s = 20
 
-    def __init__(self, estimator, tilt, gains, *, lean=None, lean_error=None, actor=None, mode=None, wait_for_ball=False, **options):
+    def __init__(self, estimator, tilt, gains, *, lean=None, lean_error=None, actor=None, mode=None, fast=False, wait_for_ball=False,
+                 **options):
         super().__init__(None, estimator, **options)
         self.wrist = WristController(tilt, gains, lean, lean_error)
-        self.actor, self.mode = actor, mode
+        self.actor, self.mode, self.fast = actor, mode, fast
+        if fast:                                             # only the two wrist joints get more room
+            self.limits = FAST_LIMITS
+            self.offset_limits = np.array([LIMITS.offset_rad] * 3 + [FAST_LIMITS.offset_rad] * 2)
         self.wait_for_ball = wait_for_ball
         self.holding, self.back, self.holds = None, 0, 0     # why it waits, good images since, number of waits
         self.start_learned()
@@ -58,8 +66,8 @@ class WristSession(Controller):
     def start_learned(self):
         self.learned = None
         if self.actor is not None:
-            from sim.wrist_policy import LearnedController
-            self.learned = LearnedController(self.actor, self.mode, self.wrist)
+            from sim.wrist_policy import FAST_SCALE, SCALE, LearnedController
+            self.learned = LearnedController(self.actor, self.mode, self.wrist, FAST_SCALE if self.fast else SCALE)
 
     def lost(self, row):
         if row["status"] not in ("acquired", "tracking", "coasting"):
@@ -91,7 +99,7 @@ class WristSession(Controller):
                 self.start_learned()
                 self.last_angles = None
                 return False
-        if np.any(np.abs(self.target - self.previous) > LIMITS.following_error_rad):
+        if np.any(np.abs(self.target - self.previous) > self.limits.following_error_rad):
             raise Stop("Arm pushed away from its held pose")
         record["holding"] = self.holding
         return True
