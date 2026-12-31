@@ -18,8 +18,9 @@ CONTROL_HZ = 30
 
 def load_profile(path=REFERENCE):
     profile = json.loads(Path(path).read_text())
-    if str(profile.get("base", "")).endswith(".json"):      # a mount profile plus changed or added keys
-        profile = {**json.loads((Path(path).parent / profile["base"]).read_text()), **profile, "base": "reference"}
+    while str(profile.get("base", "")).endswith(".json"):   # another profile plus changed or added keys
+        parent = json.loads((Path(path).parent / profile["base"]).read_text())
+        profile = {**parent, **profile, "base": parent.get("base")}
     if profile.get("base") == "reference":
         profile = {**json.loads(REFERENCE.read_text()), **profile}
         measured = profile["measurements"]

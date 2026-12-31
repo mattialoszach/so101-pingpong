@@ -1,8 +1,9 @@
 # Simulation and measurements
 
 > The current profiles are `configs/mount-20261231.json` (paddle and camera) and
-> `configs/real-20261231.json` (the same plus servo response and delays). The profiles
-> described below belong to earlier mounts. See the [plan](plan.md#1-mount-and-calibration-done-except-the-checks-below).
+> `configs/real-20261231.json` (the same plus servo response and delays).
+> `configs/balance-20261231.json` adds lean, wobble, play and missed detections for
+> `sim/wrist_env.py`. The profiles described below belong to earlier mounts. See the [plan](plan.md#1-mount-and-calibration-done-except-the-checks-below).
 
 ## Taped paddle
 

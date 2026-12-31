@@ -29,6 +29,7 @@ from hardware.reference import DEFAULT_START, default_session
 from hardware.sag import MAX_TRIM, close_to_level, correct_sag
 from hardware.shadow import capture_frames, reference
 from hardware.start_panel import StartPanel, at_start, errors
+from hardware.wrist_session import CONTROLLERS, WRIST_D, WRIST_P, WristSession, lean_acceleration, load_actor
 from sim.model import CONTROL_HZ
 from sim.train_estimator import POLICY
 from vision.tracking import SESSION
@@ -42,6 +43,8 @@ GOAL_SPEED = 977        # RAM, steps/s (~1.5 rad/s): servo-side cap below the 2 
 ACCELERATION = 254      # RAM, 100 steps/s² (~39 rad/s²): below the 60 rad/s² stop
 SETTLE_S = 0.5
 WAIT_S = 20
+CHECK_S = 1.0            # during control, one motor per interval: alarm and temperature
+MAX_TEMPERATURE = 55     # deg C, stops the run; the servo's own limit is higher
 FIRST_FRAME_S = 8.0      # opening the camera at 1920x1080 alone takes ~2-3 s on macOS
 # LeRobot leaves every SO-101 servo at P=16. On December 23 the shoulder then held
 # 13-22 ticks low at ~10% load and ignored a further 8-tick goal change; at P=32 it
@@ -66,10 +69,11 @@ def glide(previous, target, substeps):
 class Follower:
     """IDs 1-5 through RAM control registers only. The gripper is never addressed."""
 
-    def __init__(self, bus, evidence, model=777, gain=POSITION_GAIN):
+    def __init__(self, bus, evidence, model=777, gain=POSITION_GAIN, wrist=None):
         if gain not in GAIN_CHOICES:
             raise Stop(f"Position gain {gain} not in {GAIN_CHOICES}")
         self.bus, self.evidence, self.model, self.gain = bus, evidence, model, gain
+        self.wrist = wrist       # (P, D) for flex and roll instead of the session gain
         self.energized = False
         self.settings = {}
         self.gains = {}  # joint -> (original p_coefficient, original lock) while raised
@@ -92,6 +96,19 @@ class Follower:
         if values["status"]:
             raise Stop(f"{joint}: servo alarm during sag check ({values['status']})")
         return values
+
+    def temperature(self, joint):
+        """One quick health reading during control."""
+        motor_id = self.evidence.arm[joint].id
+        try:
+            alarm, value = (read(self.bus, motor_id, key, retries=0) for key in ("status", "present_temperature"))
+        except ValueError as error:
+            raise Stop(str(error)) from error
+        if alarm:
+            raise Stop(f"{joint}: servo alarm ({alarm})")
+        if value >= MAX_TEMPERATURE:
+            raise Stop(f"{joint}: {value} °C, let the motors cool down")
+        return value
 
     def write(self, motor_id, register, value, *, retries=0):
         """Zero retries in the control loop. Setup writes on the supported arm pass
@@ -146,7 +163,8 @@ class Follower:
             original, lock = read(self.bus, motor_id, "p_coefficient"), read(self.bus, motor_id, "lock")
             if not 1 <= original <= 254:
                 raise Stop(f"{joint}: invalid position gain {original}")
-            gain = max(original, self.gain)
+            softer = self.wrist if joint in ("wrist_flex", "wrist_roll") else None
+            gain = max(original, softer[0] if softer else self.gain)
             self.settings[joint].update(original_p_coefficient=original, original_lock=lock, p_coefficient=gain)
             if gain == original:
                 continue
@@ -158,6 +176,9 @@ class Follower:
             self.write(motor_id, "p_coefficient", gain, retries=1)
             if read(self.bus, motor_id, "p_coefficient") != gain or read(self.bus, motor_id, "torque_enable") != 0:
                 raise Stop(f"{joint}: position gain not acknowledged or torque changed")
+            if softer:
+                self.set_pd(joint, *softer)
+                self.settings[joint]["d_coefficient"] = softer[1]
 
     def set_pd(self, joint, p, d):
         """Step-test sweep: RAM P and D on one joint. Needs the EEPROM lock that raise_gains set."""
@@ -345,7 +366,8 @@ def control(follower, camera, controller, clock, args, goal, log, totals):
     evidence = follower.evidence
     controller.hold_at([evidence.signs[joint] * (goal[joint] - evidence.home[joint]) * TICK_RAD
                         for joint in ARM_JOINTS])
-    budget = totals["commands"] + args.seconds * CONTROL_HZ     # per attempt
+    budget = totals["commands"] + args.seconds * CONTROL_HZ if args.seconds else float("inf")     # per attempt; 0: until stopped
+    next_check, motor = clock.now(), 0
     waiting_until = clock.now() + WAIT_S
     armed = args.mode == "sim" and not args.dashboard
     next_tick = None
@@ -381,7 +403,7 @@ def control(follower, camera, controller, clock, args, goal, log, totals):
             started = clock.now()
             record.update(frame_s=captured, encoder_s=measured, ticks=ticks, encoder_read_ms=1000 * (started - measured))
             deadline = captured + PERIOD
-            next_tick = max(deadline, (next_tick or captured) + PERIOD)
+            next_tick = deadline                    # from this image, so that a late cycle does not delay all later ones
             if started > deadline:
                 raise Stop("Control loop missed a complete period")
             if not controller.active:
@@ -400,11 +422,16 @@ def control(follower, camera, controller, clock, args, goal, log, totals):
                     raise Stop("Control loop deadline exceeded before sending")
                 path = glide(dict(follower.goal), goals, args.substeps)
                 follower.send(path[0])
-                pending = [(now + step * PERIOD / args.substeps, part) for step, part in enumerate(path[1:], 1)]
+                left = deadline - now               # the remaining parts must be sent before the next image is due
+                pending = [(now + step * left / args.substeps, part) for step, part in enumerate(path[1:], 1)]
                 controller.commit(command)
                 record.update(state="sent", goal_ticks=goals, send_ms=1000 * (clock.now() - now))
                 totals["commands"] += 1
                 totals["limited"] += int(record["limited"])
+            if controller.active and (args.mode == "arm" or args.servo == "measured") and clock.now() >= next_check:
+                record["temperature"] = temperature = follower.temperature(ARM_JOINTS[motor])
+                totals["max_temperature"] = max(temperature, totals.get("max_temperature", 0))
+                next_check, motor = clock.now() + CHECK_S, (motor + 1) % len(ARM_JOINTS)
             totals["frames"] += 1
             record["processing_ms"] = 1000 * (clock.now() - started)
             if args.dashboard:
@@ -488,6 +515,15 @@ def attempt(follower, camera, controller, operator, clock, args, log, totals, go
         operator.hold(read_corrected, home, corrected=True, label="Start step test" if args.identify else "Open camera")
     else:
         operator.hold(lambda: follower.sample(1)[0], goal, label="Start step test" if args.identify else "Open camera")
+    if args.wiggle:
+        from hardware.wiggle import wiggle_test
+        with camera() as source:
+            goal, summary = wiggle_test(follower, source, goal, clock, log, args.substeps, FIRST_FRAME_S)
+        totals.setdefault("wiggle_tests", []).append(summary)
+        print(json.dumps(summary, indent=2), flush=True)
+        if summary.get("problem"):
+            return goal, summary["problem"]
+        return goal, "Wiggle test complete. The arm still holds level: measure the paddle lean now"
     if args.identify:
         from hardware.servo_id import step_test
         if args.motion:
@@ -539,6 +575,7 @@ def run(follower, camera, make_controller, operator, clock, args, log, totals):
                 totals["attempts"].append(dict(reason=reason, commands=totals["commands"] - commands,
                                                late_frames=controller.late_frames,
                                                coasted_frames=controller.coasted_frames,
+                                               ball_waits=getattr(controller, "holds", 0),
                                                retry_offered=ok, health=problem))
                 totals["reason"] = reason
                 print(f"Attempt {len(totals['attempts'])}: {reason} | {totals['commands'] - commands} commands", flush=True)
@@ -585,7 +622,7 @@ def arm_session(args, controller, log, totals):
         raise Stop("Unexpected follower model")
     port = follower_port(args.serial)
     with rustypot.Bus(port, 1_000_000, 0.02, {motor_id: definition for motor_id in range(1, 6)}) as bus:
-        follower = Follower(bus, args.evidence, model, args.gain)
+        follower = Follower(bus, args.evidence, model, args.gain, args.wrist_pd)
         operator = Operator()
         operator.start_tolerance = args.start_tolerance
         operator.window = args.window
@@ -593,16 +630,37 @@ def arm_session(args, controller, log, totals):
 
 
 def rehearsal_session(args, controller, log, totals):
-    from hardware.rehearsal import Bus, SimOperator, World, evidence, open_camera as sim_camera
+    from hardware.rehearsal import Bus, SimOperator, World, evidence, open_camera as sim_camera, with_compute_time
 
     world = World(args.seed, flip=args.flip, camera_gaps=args.camera_gaps, level_start=args.correct_sag,
-                  servo=args.servo, camera_delay_s=args.camera_delay_ms / 1000, detection_drop=args.drop_detections)
+                  servo=args.servo, camera_delay_s=args.camera_delay_ms / 1000, detection_drop=args.drop_detections,
+                  lean_deg=args.lean_deg, moving_view=args.wiggle or args.controller != "policy")
     try:
-        follower = Follower(Bus(world, evidence().arm), evidence(), gain=args.gain)
+        follower = Follower(Bus(world, evidence().arm), evidence(), gain=args.gain, wrist=args.wrist_pd)
+        controller = with_compute_time(controller, world)
         return run(follower, lambda: sim_camera(world), controller, SimOperator(world, args.dashboard, args.attempts), world,
                    args, log, totals)
     finally:
         totals["sim"] = world.summary()
+
+
+def wrist_options(args):
+    from dataclasses import replace
+
+    from hardware.wrist_control import gains_from
+    from sim.env import BalanceEnv
+    from sim.model import load_profile
+    from sim.wrist_env import tilt_matrix
+    from vision.tracking import PROFILE
+
+    gains = gains_from(json.loads(args.gains.read_text())["gains"])
+    if args.camera_delay_periods:
+        gains = replace(gains, delay=args.camera_delay_periods)
+    options = dict(tilt=tilt_matrix(BalanceEnv(load_profile(PROFILE))), gains=gains)
+    if args.right_low is not None:
+        options.update(lean=lean_acceleration(args.right_low, args.tip_low),
+                       lean_error=float(lean_acceleration(0, 0.5)[1]))
+    return options
 
 
 def interrupt(signum, frame):
@@ -610,11 +668,13 @@ def interrupt(signum, frame):
 
 
 def confirm(args):
-    print(f"POWERED CONTROL of IDs 1-5 via adapter {args.serial}. The policy WILL move the arm.")
+    print(f"POWERED CONTROL of IDs 1-5 via adapter {args.serial}. The program WILL move the arm.")
     print("  - Tested physical motor-power cutoff within reach. Q, Esc and Ctrl+C are NOT emergency stops.")
     print("  - Base secured. Arm resting unchanged on its support. Ball off the paddle.")
     print("  - People, cables and the taped jaw clear of the arm. No other motor program running.")
-    print(f"  - At most ±{LIMITS.target_offset_rad} rad per joint around the level pose, {args.seconds} s of control.")
+    print(f"  - At most ±{LIMITS.target_offset_rad} rad per joint around the level pose, "
+          + (f"{args.seconds} s of control." if args.seconds else "NO TIME LIMIT: Q or Esc ends the run."))
+    print(f"  - Controller: {args.controller}")
     print("  - After Open camera: place ball, withdraw hands, then press SPACE in the camera window.")
     if args.window is not None:
         args.window.authorize(LIMITS.target_offset_rad)
@@ -644,9 +704,19 @@ def arguments():
                      help="probability that a rendered frame shows no ball (detector miss)")
     sim.add_argument("--camera-delay-ms", type=float, default=0.0,
                      help="image shows the ball this long before its host timestamp (exposure-to-read latency)")
+    sim.add_argument("--lean-deg", type=float, default=0.0, help="unseen paddle lean, in a direction set by the seed")
     sim.add_argument("--servo", choices=("model", "measured"), default="model",
                      help="training servo model, or pitch joints fitted to the December 23 sag runs")
     for mode in (arm, sim):
+        mode.add_argument("--controller", choices=("policy", *CONTROLLERS), default="policy",
+                          help="policy: trained, five joints. On two wrist joints: wrist (classic), rl-filter or rl-history (learned)")
+        mode.add_argument("--gains", type=Path, default=Path("configs/wrist-gains.json"), help="for --controller wrist")
+        mode.add_argument("--camera-delay-periods", type=int, choices=range(1, 7),
+                          help="wrist: measured image age in 33 ms periods (default: the tuned value)")
+        mode.add_argument("--right-low", type=float, help="wrist: degrees the right side is low, seen from the handle")
+        mode.add_argument("--tip-low", type=float, help="wrist: degrees the tip is low")
+        mode.add_argument("--wiggle", action="store_true",
+                          help="after the sag check, measure the camera delay with a small wrist motion; no ball")
         mode.add_argument("--identify", action="store_true",
                           help="after the sag check, run the servo step test instead of the camera and policy")
         mode.add_argument("--motion", action="store_true",
@@ -661,13 +731,26 @@ def arguments():
                           help="extrapolate the ball by this camera age before the policy sees it (0-200)")
         mode.add_argument("--gain", type=int, choices=GAIN_CHOICES, default=POSITION_GAIN,
                           help="session P on IDs 1-5 (restored on release)")
+    for mode, default in ((arm, "wait"), (sim, "stop")):
+        mode.add_argument("--lost-ball", choices=("wait", "stop"), default=default,
+                          help="wrist controllers: hold the pose until the ball is back, or end the run")
     for mode, default in ((arm, 2), (sim, 10)):
-        mode.add_argument("--seconds", type=int, choices=range(1, 11), default=default,
-                          help="control budget after the policy starts")
+        mode.add_argument("--seconds", type=int, choices=range(61), metavar="0-60", default=default,
+                          help="control budget after the controller starts; 0 runs until Q or Esc; policy: 1-10")
         mode.add_argument("--output", type=Path, help="new session folder")
     arm.set_defaults(dashboard=True)
     parser.set_defaults(start_tolerance=START_TICKS, window=None)
     args = parser.parse_args()
+    if args.controller == "policy" and not 1 <= args.seconds <= 10:
+        parser.error("The five-joint policy runs 1-10 s")
+    if (args.right_low is None) != (args.tip_low is None):
+        parser.error("Give both --right-low and --tip-low")
+    if args.wiggle and args.identify:
+        parser.error("Choose either --wiggle or --identify")
+    wrist = args.controller != "policy" or args.wiggle
+    args.wrist_pd = (WRIST_P, WRIST_D) if wrist else None
+    if wrist and args.gain < WRIST_P:
+        parser.error(f"The wrist runs at P={WRIST_P}; use --gain 96 for the other joints")
     if args.mode == "sim":
         if args.seed < 0:
             parser.error("Seed must be nonnegative")
@@ -685,7 +768,7 @@ def arguments():
         if args.guided:
             from hardware.setup_window import SetupWindow
 
-            args.window = SetupWindow(args.serial, args.camera, args.seconds)
+            args.window = SetupWindow(args.serial, args.camera, args.seconds or "until stopped", args.controller)
         if args.reference is None:
             args.reference = default_session(args.serial)
         if args.guided:
@@ -717,9 +800,18 @@ def main():
         settings.update(seed=args.seed, flip=args.flip, camera_gaps=args.camera_gaps, servo=args.servo)
     totals = dict(frames=0, commands=0, limited=0, torque="never enabled", stopped=True)
     try:
-        actor, estimator, settings["weights"] = load_models(args.policy)
+        wrist = args.controller != "policy"
+        actor, estimator, settings["weights"] = load_models(None if wrist else args.policy)
+        if wrist:
+            options = wrist_options(args)
+            options["wait_for_ball"] = args.lost_ball == "wait"
+            options["actor"], options["mode"], hashes = load_actor(args.controller)
+            settings["weights"].update(hashes)
+            settings["wrist"] = dict(controller=args.controller, lost_ball=args.lost_ball, gains=asdict(options["gains"]), right_low_deg=args.right_low, tip_low_deg=args.tip_low)
 
         def controller():                      # a fresh controller for every attempt
+            if wrist:
+                return WristSession(estimator, encoder_grid=True, powered=True, **options)
             return Controller(actor, estimator, encoder_grid=True, powered=True, predict_s=args.predict_ms / 1000)
 
         if args.mode == "arm":

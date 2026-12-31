@@ -82,25 +82,81 @@ was trained for the previous mount.
 
 ### 2. Simulation
 
-- [ ] Start from `configs/real-20261231.json` and add what the real arm showed: paddle lean and slow droop, wrist overshoot,
-      3–4 Hz wobble, play in the grip, missed detections, ball sticking slightly.
-- [ ] Replay the recorded wrist tests to check that the simulated wrist responds
-      like the real one.
-- [ ] Build and tune the motion filter and the two-joint controller together.
+- [x] **Imperfections:** `configs/balance-20261231.json` and `sim/wrist_env.py` add lean,
+      droop, wrist overshoot, 3–4 Hz wobble, grip play, missed detections and a sticking ball.
+- [x] **Wrist response:** fitted to the recorded P=64, D=32 step tests. The replay
+      (`sim.replay_servo`) is within 0.4 encoder ticks RMS.
+- [x] **Filter and controller:** `hardware/wrist_control.py`, tuned gains in
+      `configs/wrist-gains.json`.
 
 **Pass:** at least 90% of tries last 10 s, with leans up to 2°, varying delay
-and missed detections.
+and missed detections. **Reached** in simulation, on starts not used for tuning:
+
+| Lasted 10 s (600 runs each) | 0° | 1° | 2° | Wrist travel at 2° |
+|---|---:|---:|---:|---:|
+| Classic, lean known to 0.5° | 100.0% | 100.0% | 99.7% | 5°/s |
+| Classic, lean unknown | 99.8% | 98.5% | 92.8% | 7°/s |
+| RL on the filter, lean unknown | 99.8% | 99.7% | 95.8% | 8°/s |
+| RL on raw history, lean unknown | 90.7% | 86.0% | 64.2% | 17°/s |
+
+- Without a lean measurement, almost every lost ball is lost in the first second, before
+  the filter knows the lean. A lean known to 0.5° nearly removes these losses.
+- 60 s at 1° of lean: 60 of 60 runs.
+- **Classic first on the arm.** RL trained on assumed values and cannot be adjusted by hand.
+  RL on the filter stays as the challenger (`sim/wrist_policy.py`, weights in
+  `outputs/wrist-policy/`, local, one training run each).
+- One push: 97% kept at 0.15 m/s, 39% at 0.25 m/s (classic, 1° of lean).
+- A sudden 2° grip slip mid-run drops success to 63%; tilt directions wrong by 15° still
+  give 94%.
+- Position noise and a longer camera delay hurt most (at 1.5° of lean, 92.5% with 1.5×
+  noise and 91% at 167 ms). Wobble, misses and overshoot matter less than expected.
+
+- **Full session rehearsal** (`hardware.deploy sim --controller wrist`), with rendered images,
+  the real detector and position estimator, levelling and 5% dropped detections: 40 of 40
+  runs lasted 10 s at 1° and 2° of lean (10 different starts). The filter found the lean to
+  about 0.1°.
+
+Assumed, not measured: background wobble, miss rate, grip play, rolling friction. The
+three held joints start within 0.6° of level; the older simulation used 1.7°.
+
+```sh
+uv run --locked python -m sim.eval_wrist                      # classic controller, 0/1/2 degrees
+uv run --locked python -m sim.eval_wrist --lean-known 0.5     # lean measured beforehand
+uv run --locked python -m sim.tune_wrist --start configs/wrist-gains.json --seed 3
+```
 
 ### 3. Arm without a ball
 
-- [ ] Measure the actual paddle lean in both directions with an inclinometer. Do not
-      enter 0.0/0.0 unless that is the reading.
-- [ ] Measure the camera delay with a small wrist wiggle (test to be written).
-- [ ] Check that the wrist moves smoothly at P=64, D=32.
+Done December 31: camera delay 43 ms (`--camera-delay-periods 1`), both directions correct.
+The neck check below is still open.
+
+Run `./launch/wiggle.sh`. After the guided setup it levels the arm, moves each wrist joint
+by ±1.4° and prints the camera delay. In simulation it is within 3 ms of the true delay.
+If a wrist joint moves opposite to its direction check it ends with "DO NOT BALANCE".
+Keep still, detailed objects (books, a printed page) behind the paddle.
+
+- [ ] With motor power off, check that the neck does not flex.
+- [ ] While the arm still holds level after the wiggle, before releasing, measure the actual paddle lean in both directions with an inclinometer. Do not
+      enter 0.0/0.0 unless that is the reading. Give it to the filter (`--right-low`, `--tip-low`, seen from the
+      handle with the black face up): within 0.5° is enough. A wrong reading is worse than none.
+- [ ] Note the camera delay. The filter assumes 100 ms (3 periods).
+- [ ] Check that the wrist moves smoothly at P=64, D=32: about 10 reversals per joint.
 
 ### 4. Arm with a ball
 
-- [ ] Short runs first, then 10 s, then 60 s in 3 of 5.
+First runs, December 31 (118 s of balancing): longest stretch 19.1 s with `rl-filter`, 8.3 s with
+the classic controller. A covered or lost ball now pauses the run instead of ending it. Open problems:
+
+- The classic controller shakes the wrist flex at about 3 Hz, mostly with the ball near the front. Fast flex
+  motion shifts the measured ball along the handle by about 12 mm per 100 rad/s², about 30 mm near the front:
+  the paddle probably flexes on its neck. The simulation lacks this.
+- Balls faster than about 0.1 m/s often roll off. The wrist goals then sit at their ±0.1 rad limit.
+
+- [ ] Short runs first, then 10 s, then 60 s in 3 of 5. Add `--seconds 10` for longer runs:
+
+```sh
+./launch/wrist-balance.sh --camera-delay-periods 3 --right-low 0.4 --tip-low -0.8   # your readings
+```
 
 ## Reference
 

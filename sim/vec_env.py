@@ -10,12 +10,14 @@ import multiprocessing as mp
 
 import numpy as np
 
-from sim.env import ACTION_DIM, OBS_DIM, BalanceEnv
+from sim.env import BalanceEnv
 from sim.ram import check_ram
 
 
-def _worker(conn, env_kwargs, seeds):
-    envs = [BalanceEnv(**env_kwargs) for _ in seeds]
+def _worker(conn, env_class, env_kwargs, seeds):
+    envs = [env_class(**env_kwargs) for _ in seeds]
+    obs_dim, act_dim = envs[0].observation_space.shape[0], envs[0].action_space.shape[0]
+    conn.send((obs_dim, act_dim))
     ret = np.zeros(len(envs))
     length = np.zeros(len(envs), int)
     for env, seed in zip(envs, seeds):
@@ -25,7 +27,7 @@ def _worker(conn, env_kwargs, seeds):
         if cmd == "reset":
             conn.send(np.stack([env.reset()[0] for env in envs]))
         elif cmd == "step":
-            obs = np.empty((len(envs), OBS_DIM), np.float32)
+            obs = np.empty((len(envs), obs_dim), np.float32)
             final = np.zeros_like(obs)
             rewards = np.empty(len(envs), np.float32)
             terminated = np.empty(len(envs), bool)
@@ -50,7 +52,7 @@ def _worker(conn, env_kwargs, seeds):
 
 
 class VecBalanceEnv:
-    def __init__(self, n_workers: int = 6, envs_per_worker: int = 4, seed: int = 0, **env_kwargs):
+    def __init__(self, n_workers: int = 6, envs_per_worker: int = 4, seed: int = 0, env_class=BalanceEnv, **env_kwargs):
         check_ram(1.5 * 135 * n_workers * envs_per_worker,
                   "Use fewer envs and raise --steps to keep the batch size, see the README.")
         ctx = mp.get_context("spawn")
@@ -60,13 +62,13 @@ class VecBalanceEnv:
             parent, child = ctx.Pipe()
             first = seed + worker * envs_per_worker
             seeds = range(first, first + envs_per_worker)
-            process = ctx.Process(target=_worker, args=(child, env_kwargs, seeds), daemon=True)
+            process = ctx.Process(target=_worker, args=(child, env_class, env_kwargs, seeds), daemon=True)
             process.start()
             child.close()
             self.conns.append(parent)
             self.procs.append(process)
         self.per = envs_per_worker
-        self.obs_dim, self.act_dim = OBS_DIM, ACTION_DIM
+        self.obs_dim, self.act_dim = [conn.recv() for conn in self.conns][0]
 
     def reset(self):
         for conn in self.conns:

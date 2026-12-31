@@ -6,10 +6,10 @@ An SO-101 arm with a taped ping-pong paddle and a wrist camera, learning to keep
 a ball on the paddle. Above: the real wrist camera (left, previous mount) and its
 MuJoCo counterpart (right).
 
-**Status, December 31, 2026:** the ball does not balance on the real arm yet. The
-longest of four recorded balancing runs lasted under a second. We are switching from
-a trained five-joint policy to a simpler controller on two wrist joints, and the
-paddle has been remounted and calibrated. **[Read the current plan](docs/plan.md).**
+**Status, December 31, 2026:** slow balls balance on the real arm, using two wrist
+joints. The longest stretch without losing the ball was 19 s with a learned policy and
+8 s with the classic controller. Faster balls and the front of the paddle are still
+hard: quick wrist motion makes the paddle shake at about 3 Hz. **[Read the current plan](docs/plan.md).**
 
 ## Setup
 
@@ -62,6 +62,8 @@ Read the [hardware guide](docs/hardware.md) first. The scripts below **power the
 | `launch/gain-test.sh` | Hold still at different servo gains |
 | `launch/servo-test.sh` | Small steps on each joint |
 | `launch/motion-test.sh` | Slow sine motion on each joint |
+| `launch/wiggle.sh` | No ball: level the arm, wiggle the wrist, measure the camera delay |
+| `launch/wrist-balance.sh` | Two-wrist balancing, 2 s with the classic controller by default. `--controller rl-filter` or `rl-history` picks a learned one, `--seconds 0` runs until **Q** |
 | `launch/balance.sh` | Earlier five-joint balancing. **Do not run**: its policy was trained for the previous mount. |
 
 ## Where things are
@@ -71,7 +73,7 @@ Read the [hardware guide](docs/hardware.md) first. The scripts below **power the
 | `vision/` | Calibration, ball detection and position estimate |
 | `sim/` | MuJoCo model, training and evaluation |
 | `hardware/` | Motor checks, tests and powered sessions |
-| `configs/` | Paddle, camera and servo profiles. Current: `mount-20261231.json`, `real-20261231.json` |
+| `configs/` | Paddle, camera and servo profiles. Current: `mount-20261231.json`, `real-20261231.json`, `balance-20261231.json` (two-wrist simulation) |
 | `weights/` | Trained models; check with `shasum -a 256 -c weights/SHA256SUMS` |
 | `outputs/` | Local logs and raw calibration images, not in Git. Keep the calibration sessions. |
 

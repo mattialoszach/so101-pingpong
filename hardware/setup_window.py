@@ -18,7 +18,7 @@ FONT = "Helvetica Neue"
 
 
 class SetupWindow:
-    def __init__(self, serial, camera, seconds):
+    def __init__(self, serial, camera, seconds, controller="policy"):
         self.root = tk.Tk()
         self.root.title("SO-101  /  Paddle balance")
         self.root.resizable(False, False)
@@ -26,7 +26,7 @@ class SetupWindow:
         self.root.protocol("WM_DELETE_WINDOW", self.cancel)
         self.root.bind("<Escape>", self.cancel)
         self.result = tk.StringVar(self.root)
-        self.device = f"{serial}  /  Camera {camera}  /  {seconds} s"
+        self.device = f"{serial}  /  Camera {camera}\n{controller}  /  {seconds}" + (" s" if isinstance(seconds, int) else "")
         self.completed = set()
         self.active = None
         self.holding = self.busy = False

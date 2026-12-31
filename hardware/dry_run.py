@@ -144,7 +144,12 @@ def dashboard(frame, record, mode, *, powered=False, title=TITLE):
         text(735, top, joint)
         text(888, top, f"{record['offset_rad'][index]:+.3f}")
         text(985, top, f"{record['proposed_offset_rad'][index]:+.3f}" if "proposed_offset_rad" in record else "---")
-    if record["state"] == "place ball":
+    if record["state"] == "holding":
+        cv2.rectangle(canvas, (0, 66), (720, 126), (20, 110, 190), cv2.FILLED)
+        text(16, 96, "WAITING FOR THE BALL  -  arm holds its pose", (255, 255, 255), 0.8)
+        text(16, 118, "Starts moving by itself when the ball is back. Q: stop", (235, 235, 235), 0.5)
+        text(735, 447, REASONS.get(record["holding"], record["holding"])[:38], color)
+    elif record["state"] == "place ball":
         seen, waiting = ball_ready(row) if powered else (row["status"] in ("acquired", "tracking"), None)
         fill = (60, 150, 40) if seen else (20, 110, 190)
         overlay = canvas[66:126, :720].copy()

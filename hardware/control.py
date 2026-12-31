@@ -128,21 +128,26 @@ def bounded_step(raw, target, rate, dt, *, encoder_grid=False):
     return proposal, next_rate, increment / BalanceEnv.action_scale
 
 
+def checked_digest(path):
+    digest = sha256(path.read_bytes()).hexdigest()
+    if f"{digest}  weights/{path.name}" not in (ROOT / "weights/SHA256SUMS").read_text().splitlines():
+        raise Stop(f"Checkpoint checksum mismatch: {path.name}")
+    return digest
+
+
 def load_models(policy=POLICY):
+    """`policy` None: only the position estimator, for a controller without a trained policy."""
     if JOINTS != ARM_JOINTS or ACTION_DIM != 5 or HZ != CONTROL_HZ:
         raise Stop("Policy and sensor conventions disagree")
-    manifest = (ROOT / "weights/SHA256SUMS").read_text().splitlines()
-    hashes = {}
-    for path in (policy, CHECKPOINT):
-        digest = sha256(path.read_bytes()).hexdigest()
-        if f"{digest}  weights/{path.name}" not in manifest:
-            raise Stop(f"Checkpoint checksum mismatch: {path.name}")
-        hashes[path.name] = digest
+    hashes = {path.name: checked_digest(path) for path in ((CHECKPOINT,) if policy is None else (policy, CHECKPOINT))}
     torch.set_num_threads(1)
-    return frozen_actor(policy), load_estimator(), hashes
+    return None if policy is None else frozen_actor(policy), load_estimator(), hashes
 
 
 class Controller:
+    max_coast = MAX_COAST
+    coast_per_s = COAST_PER_S
+
     def __init__(self, actor, estimator, *, simulated=False, encoder_grid=False, powered=False, predict_s=0.0):
         if powered and (simulated or not encoder_grid):
             raise Stop("Powered control requires encoder-grid feedback from the follower")
@@ -248,8 +253,8 @@ class Controller:
                 raise Stop("Camera read failed")
             while self.coast_times and frame_time - self.coast_times[0] > 1.0:
                 self.coast_times.popleft()
-            coast = (self.powered and self.active and self.coasting < MAX_COAST
-                     and len(self.coast_times) < COAST_PER_S)
+            coast = (self.powered and self.active and self.coasting < self.max_coast
+                     and len(self.coast_times) < self.coast_per_s)
             _, row = self.tracker.observe(frame, frame_time, max_dt=LATE_FRAME_S if self.late else MAX_DT, coast=coast)
             if row["status"] == "coasting":
                 self.coasting += 1
@@ -270,17 +275,16 @@ class Controller:
                 record["state"] = "place ball"
                 check_time(clock(), frame_time, encoder_time)
                 return None
+            if self.active and self.hold_without_ball(row, record):
+                record["state"] = "holding"
+                check_time(clock(), frame_time, encoder_time)
+                return None
             if row["status"] not in ("acquired", "tracking", "coasting"):
                 self.streak = 0
                 if self.active:
                     raise Stop(f"Ball lost: {row['rejection'] or row['status']}")
             else:
-                if not np.isfinite([row[key] for key in ("x_mm", "y_mm", "vx_m_s", "vy_m_s")]).all():
-                    raise Stop("Nonfinite ball estimate")
-                if np.hypot(row["x_mm"], row["y_mm"]) >= LIMITS.ball_distance_mm:
-                    raise Stop("Ball outside preview envelope")
-                if np.hypot(row["vx_m_s"], row["vy_m_s"]) > LIMITS.ball_speed_m_s:
-                    raise Stop("Implausible ball speed")
+                self.check_ball(row)
                 self.streak = self.streak + 1 if self.steady else 0
             if self.streak < HISTORY:
                 record["state"] = "waiting"
@@ -298,6 +302,18 @@ class Controller:
         except Exception as error:
             self.stop(str(error) or type(error).__name__)
             raise
+
+    def hold_without_ball(self, row, record):
+        """True: send nothing this period, the servos keep their goals. Here a lost ball ends the run instead."""
+        return False
+
+    def check_ball(self, row):
+        if not np.isfinite([row[key] for key in ("x_mm", "y_mm", "vx_m_s", "vy_m_s")]).all():
+            raise Stop("Nonfinite ball estimate")
+        if np.hypot(row["x_mm"], row["y_mm"]) >= LIMITS.ball_distance_mm:
+            raise Stop("Ball outside preview envelope")
+        if np.hypot(row["vx_m_s"], row["vy_m_s"]) > LIMITS.ball_speed_m_s:
+            raise Stop("Implausible ball speed")
 
     def _measure(self, angles, timestamp, record):
         angles = five(angles, "encoder sample")
@@ -327,15 +343,19 @@ class Controller:
         self.previous, self.previous_time = angles.copy(), timestamp
 
     @torch.inference_mode()
-    def _propose(self, row, record):
+    def raw_action(self, row, record):
         proprioception = np.concatenate((self.previous / 0.2, self.speed * 0.1, self.history.ravel()))
         if self.predict_s:
             row = dict(row, x_mm=row["x_mm"] + 1000 * row["vx_m_s"] * self.predict_s,
                        y_mm=row["y_mm"] + 1000 * row["vy_m_s"] * self.predict_s)
             record["predicted_xy_mm"] = [row["x_mm"], row["y_mm"]]
         observation = camera_observation(row, proprioception, POSITION_SCALE)
-        raw = five(self.actor(torch.from_numpy(observation)).numpy(), "policy output")
-        record.update(observation=observation.tolist(), raw_action=raw.tolist())
+        record["observation"] = observation.tolist()
+        return self.actor(torch.from_numpy(observation)).numpy()
+
+    def _propose(self, row, record):
+        raw = five(self.raw_action(row, record), "policy output")
+        record["raw_action"] = raw.tolist()
         target, rate, command = bounded_step(raw, self.target, self.rate, PERIOD, encoder_grid=self.encoder_grid)
         if np.any(np.abs(target - self.previous) > LIMITS.following_error_rad):
             raise Stop("Proposed target too far from measured joints")

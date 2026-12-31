@@ -19,7 +19,7 @@ from hardware.deploy import HOLD_TICKS, START_TICKS, Operator
 from hardware.shadow import Reference
 from hardware.start_panel import STABLE_SAMPLES, at_start, errors
 from sim.env import BalanceEnv
-from sim.model import CONTROL_HZ, PHYSICS_HZ, load_profile
+from sim.model import CONTROL_HZ, JOINTS, PHYSICS_HZ, ROOT, load_profile
 from sim.wrist import distortion_map, render, scene
 from vision.tracking import PROFILE
 
@@ -30,6 +30,7 @@ BUS_S = 0.00035                                   # one register transaction, as
 TIMEOUT_S = 0.02                                  # the session's bus timeout
 FIRST_GAP, GAP_PERIOD = 30, 37                    # dropped wrist frames, December 23 camera log
 PLACE_AFTER_S = 1.0
+BALANCE = ROOT / "configs/balance-20261231.json"
 RENDER_SIZE = (3200, 1800)
 LEROBOT_GAIN = 16
 # `--servo measured`: STS3215 position loop and gearbox friction on IDs 1-5,
@@ -43,6 +44,8 @@ STALL_NM = 2.94
 LOAD_PER_TICK_PER_GAIN = 0.27
 FRICTION_NM = dict(shoulder_pan=0.10, shoulder_lift=0.30, elbow_flex=0.68, wrist_flex=0.31,
                    wrist_roll=0.10)     # pan and roll: unmeasured guesses, same servo stiffness
+# Seconds per camera frame for detection and control, and how much a sleep overshoots (log of December 31).
+LOOP_S = (0.0045, 0.0005)
 
 
 def evidence():
@@ -54,17 +57,30 @@ class World:
     """Arm, ball and virtual time. Also serves as the session clock."""
 
     def __init__(self, seed, *, flip=None, camera_gaps=False, bus_fails_at=None, reject_torque=None, level_start=False,
-                 servo="model", camera_delay_s=0.0, detection_drop=0.0):
+                 servo="model", camera_delay_s=0.0, detection_drop=0.0, lean_deg=0.0, moving_view=False):
         self.seed, self.flip, self.camera_gaps, self.servo = seed, flip, camera_gaps, servo
         self.camera_delay_s = camera_delay_s
         self.detection_drop = detection_drop             # chance a frame shows no detectable ball (blur)
         self.drop_rng = np.random.default_rng(seed + 7)
+        self.moving_view = moving_view                   # render the background as seen from the moving wrist
+        self.arm_history = deque(maxlen=200)             # (physics time, joint angles)
         self.ball_history = deque(maxlen=200)          # (physics time, blade xy m, height m)
         self.bus_fails_at, self.reject_torque = bus_fails_at, reject_torque
         self.profile = load_profile(PROFILE)
         self.env = env = BalanceEnv(self.profile)
         env.reset(seed=seed)
         self.latency_s = env.latency * PERIOD
+        self.compute_s, self.oversleep_s = LOOP_S if servo == "measured" else (0.0, 0.0)
+        direction, lean = np.random.default_rng(seed + 3).uniform(0, 2 * np.pi), np.deg2rad(lean_deg)
+        env.model.opt.gravity[:] = 9.81 * np.array([np.sin(lean) * np.cos(direction), np.sin(lean) * np.sin(direction),
+                                                    -np.cos(lean)])
+        self.lean_deg = lean_deg
+        start = env.data.qpos.copy()                               # what a level reading at home would show
+        env.data.qpos[env.joints] = env.home
+        mujoco.mj_forward(env.model, env.data)
+        blade = env.rotation.T @ env.model.opt.gravity / 9.81
+        env.data.qpos[:] = start
+        self.right_low_deg, self.tip_low_deg = np.degrees(np.arcsin(blade[:2])).tolist()
         self.base_force = env.model.actuator_forcerange[env.actuators].copy()
         spread = 0 if level_start else 15
         env.data.qpos[env.joints] = env.home + env.np_random.integers(-spread, spread + 1, 5) * TICK_RAD
@@ -111,6 +127,20 @@ class World:
             env.model.dof_solref[env.dofs[index], 0] = 2 / PHYSICS_HZ   # stiff enough to hold without creep,
             env.model.dof_solimp[env.dofs[index], :2] = 0.999            # as the logged arm did over 15 samples
             self.set_gain(index, LEROBOT_GAIN)
+        fitted = load_profile(BALANCE)["balance"]["wrist_servo"]       # step tests of December 24, P=64 and D=32
+        for wrist, index in enumerate((3, 4)):
+            dof = env.dofs[index]
+            self.stiffness_per_gain[index] = fitted["kp"][wrist] / 64
+            env.model.dof_frictionloss[dof], env.model.dof_armature[dof] = fitted["friction_nm"][wrist], fitted["armature"][wrist]
+            env.model.dof_damping[dof] = 0
+            env.model.actuator_biasprm[env.actuators[index], 2] = self.base_damping[index] = -fitted["kv"][wrist]
+            self.set_gain(index, LEROBOT_GAIN)
+        strength = np.random.default_rng(self.seed + 12).uniform(0.85, 1.0, 5) * STALL_NM     # as in real-20261231.json
+        self.base_force = np.column_stack((-strength, strength))
+        env.model.actuator_forcerange[env.actuators] = self.base_force
+        # Step tests: 24 ms from goal write to motion. Up to one more period, as in sim.wrist_env.
+        delays = np.random.default_rng(self.seed + 11)
+        self.latency_s = fitted["dead_time_s"] * delays.uniform(*fitted["dead_time_scale"]) + delays.uniform(0, PERIOD)
         self.gravity_nm = dict(zip(ARM_JOINTS, gravity.round(3).tolist()))
 
     def set_gain(self, index, gain):
@@ -124,7 +154,7 @@ class World:
         return self.time
 
     def sleep(self, seconds):
-        self.advance(self.time + max(0.0, seconds))
+        self.advance(self.time + max(0.0, seconds) + (self.oversleep_s if seconds > 0 else 0.0))
 
     def ticks(self, index):
         angle = self.env.data.qpos[self.env.joints[index]] - self.env.home[index]
@@ -174,6 +204,7 @@ class World:
             mujoco.mj_step(env.model, data)
             if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
                 raise Stop("Simulation unstable")
+            self.arm_history.append((self.physics_time, data.qpos[env.joints].copy()))
             self.max_offset = np.maximum(self.max_offset, np.abs(data.qpos[env.joints] - env.home))
             if self.placed:
                 position, height, _ = env.ball_state()
@@ -187,18 +218,35 @@ class World:
         self.time = max(self.time, until)
 
     def summary(self):
-        return dict(seed=self.seed, command_latency_ticks=int(self.env.latency), flipped_joint=self.flip,
-                    camera_gaps=self.camera_gaps, servo=self.servo, camera_delay_ms=1000 * self.camera_delay_s, ball_placed=self.placed, ball_lost_at_s=self.lost,
+        return dict(seed=self.seed, command_latency_ticks=int(self.env.latency), command_latency_ms=1000 * self.latency_s, flipped_joint=self.flip,
+                    camera_gaps=self.camera_gaps, servo=self.servo, camera_delay_ms=1000 * self.camera_delay_s,
+                    lean_deg=self.lean_deg, right_low_deg=self.right_low_deg, tip_low_deg=self.tip_low_deg, ball_placed=self.placed, ball_lost_at_s=self.lost,
                     ball_on_paddle=self.placed and self.lost is None,
                     max_ball_distance_mm=1000 * self.max_distance,
                     max_joint_offset_rad=dict(zip(ARM_JOINTS, self.max_offset.round(4).tolist())),
                     torque_on_at_end=list(self.torque), elapsed_s=self.time)
 
 
+def with_compute_time(make_controller, world):
+    """Detection and control take real time on the arm; without it the rehearsal hides a loop that falls behind."""
+    def make():
+        controller = make_controller()
+        update = controller.update
+
+        def timed(*args, **options):
+            command = update(*args, **options)
+            world.advance(world.time + world.compute_s)
+            return command
+
+        controller.update = timed
+        return controller
+    return make
+
+
 class Bus:
     """Register-level stand-in for `rustypot.Bus` on IDs 1-5."""
 
-    FIXED = dict(model_number=777, operating_mode=0, angular_resolution=1)
+    FIXED = dict(model_number=777, operating_mode=0, angular_resolution=1, status=0, present_temperature=32)
     WRITABLE = ("torque_limit", "acceleration", "goal_speed", "goal_position", "lock", "p_coefficient", "d_coefficient")
 
     def __init__(self, world, arm):
@@ -256,6 +304,12 @@ class Camera:
     def __init__(self, world):
         self.world = world
         self.model, self.data = scene(world.profile, RENDER_SIZE)
+        if world.moving_view:                # a desk with visible detail instead of the plain floor
+            texture = self.model.texture("grid")
+            size, start = int(self.model.tex_width[texture.id]), int(self.model.tex_adr[texture.id])
+            blocks = np.random.default_rng(1).integers(70, 200, (size // 32, size // 32, 1))
+            pattern = np.repeat(np.repeat(np.repeat(blocks, 32, 0), 32, 1), 3, 2).astype(np.uint8)
+            self.model.tex_data[start:start + pattern.size] = pattern.ravel()
         self.mapping = distortion_map(RENDER_SIZE)
         self.renderer = mujoco.Renderer(self.model, width=RENDER_SIZE[0], height=RENDER_SIZE[1])
         self.start = world.time + PERIOD
@@ -297,6 +351,11 @@ class Camera:
             xy = position * 1000
             if world.detection_drop and world.drop_rng.random() < world.detection_drop:
                 xy = height = None
+        if world.moving_view:
+            past = [item for item in world.arm_history if item[0] <= captured - world.camera_delay_s]
+            for joint, angle in zip(JOINTS, past[-1][1] if past else world.env.data.qpos[world.env.joints]):
+                self.data.joint(joint).qpos[0] = angle
+            mujoco.mj_forward(self.model, self.data)
         frame = render(self.renderer, self.data, self.mapping, xy, height_m=height, show_target=False)
         return frame, captured, duration
 
