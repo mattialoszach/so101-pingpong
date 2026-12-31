@@ -5,16 +5,33 @@ import tkinter as tk
 from tkinter import messagebox
 
 from hardware.calibration import ARM_JOINTS
+from vision import theme
 
 
-BACKGROUND = "#101922"
-SIDEBAR = "#17232f"
-LINE = "#304150"
-WHITE = "#f1f6fa"
-MUTED = "#a7b9c9"
-MINT = "#88e3be"
-AMBER = "#ffbe65"
+BLACK, PANEL, LINE, MUTED, WHITE = map(theme.web, (theme.BLACK, theme.PANEL, theme.LINE, theme.MUTED, theme.WHITE))
 FONT = "Helvetica Neue"
+
+
+def make_button(canvas, left, top, width, label, action, primary=False):
+    """Primary: white with black text. Others: black with a grey outline."""
+    fill, ink, edge, hover = (WHITE, BLACK, WHITE, MUTED) if primary else (BLACK, WHITE, LINE, WHITE)
+    button = tk.Label(canvas, text=label, bg=fill, fg=ink, font=(FONT, -15, "bold"), cursor="hand2", takefocus=True,
+                      highlightthickness=2, highlightbackground=edge, highlightcolor=MUTED)
+    button.place(x=left, y=top, width=width, height=46)
+    button.bind("<Button-1>", lambda event: action())
+    button.bind("<Return>", lambda event: action())
+    button.bind("<Enter>", lambda event: button.configure(highlightbackground=hover))
+    button.bind("<Leave>", lambda event: button.configure(highlightbackground=edge))
+    return button
+
+
+def draw_status(canvas, status, warning):
+    """A warning (torque on, power to cut) is a white block; anything else is plain text."""
+    item = canvas.create_text(320 if warning else 308, 35, text=status, anchor="nw", fill=BLACK if warning else WHITE,
+                              font=(FONT, -13, "bold"))
+    if warning:
+        left, top, right, bottom = canvas.bbox(item)
+        canvas.tag_lower(canvas.create_rectangle(308, top - 6, right + 12, bottom + 6, fill=WHITE, outline=""), item)
 
 
 class SetupWindow:
@@ -22,7 +39,7 @@ class SetupWindow:
         self.root = tk.Tk()
         self.root.title("SO-101  /  Paddle balance")
         self.root.resizable(False, False)
-        self.root.configure(bg=BACKGROUND)
+        self.root.configure(bg=BLACK)
         self.root.protocol("WM_DELETE_WINDOW", self.cancel)
         self.root.bind("<Escape>", self.cancel)
         self.result = tk.StringVar(self.root)
@@ -30,7 +47,7 @@ class SetupWindow:
         self.completed = set()
         self.active = None
         self.holding = self.busy = False
-        self.canvas = tk.Canvas(self.root, width=980, height=610, highlightthickness=0, bg=BACKGROUND)
+        self.canvas = tk.Canvas(self.root, width=980, height=610, highlightthickness=0, bg=BLACK)
         self.canvas.pack()
         self.widgets = []
 
@@ -48,43 +65,32 @@ class SetupWindow:
                                        font=(FONT, -size, "bold" if bold else "normal"))
 
     def button(self, left, top, width, label, action, primary=False):
-        color = (AMBER if self.holding else MINT) if primary else LINE
-        button = tk.Label(self.canvas, text=label, bg=color, fg=BACKGROUND if primary else WHITE,
-                          font=(FONT, -15, "bold"), cursor="hand2", takefocus=True,
-                          highlightthickness=2, highlightbackground=color, highlightcolor=WHITE)
-        button.place(x=left, y=top, width=width, height=46)
-        button.bind("<Button-1>", lambda event: action())
-        button.bind("<Return>", lambda event: action())
-        button.bind("<Enter>", lambda event: button.configure(highlightbackground=WHITE))
-        button.bind("<Leave>", lambda event: button.configure(highlightbackground=color))
-        self.widgets.append(button)
+        self.widgets.append(make_button(self.canvas, left, top, width, label, action, primary))
 
     def header(self, status, warning=False):
         for widget in self.widgets:
             widget.destroy()
         self.widgets.clear()
         self.canvas.delete("all")
-        self.canvas.create_rectangle(0, 0, 266, 610, fill=SIDEBAR, outline="")
+        self.canvas.create_line(266, 0, 266, 610, fill=LINE)
         self.text(30, 30, "SO-101", 26, bold=True)
         self.text(30, 68, "Paddle balance", 16, MUTED)
         self.text(30, 142, "DIRECTION CHECKS", 12, MUTED, bold=True)
-        self.text(210, 142, f"{len(self.completed)} / 5", 12, MINT, bold=True)
+        self.text(210, 142, f"{len(self.completed)} / 5", 12, WHITE, bold=True)
         for index, joint in enumerate(ARM_JOINTS):
             top = 183 + 49 * index
             done = joint in self.completed
             active = joint == self.active
-            color = MINT if done or active else MUTED
+            color = WHITE if done or active else MUTED
             if active:
-                self.canvas.create_rectangle(17, top - 10, 249, top + 29, fill=LINE, outline="")
-            self.canvas.create_oval(32, top + 2, 48, top + 18, outline=color, width=2, fill=MINT if done else "")
+                self.canvas.create_rectangle(17, top - 10, 249, top + 29, fill=PANEL, outline="")
+            self.canvas.create_oval(32, top + 2, 48, top + 18, outline=color, width=2, fill=WHITE if done else "")
             if done:
-                self.canvas.create_line(36, top + 10, 39, top + 13, 45, top + 6, fill=BACKGROUND, width=2)
+                self.canvas.create_line(36, top + 10, 39, top + 13, 45, top + 6, fill=BLACK, width=2)
             self.text(64, top, joint.replace("_", " ").capitalize(), 16, WHITE if active else color, bold=active)
         self.text(30, 516, "SESSION", 12, MUTED, bold=True)
         self.text(30, 543, self.device, 13, WHITE)
-        badge = AMBER if warning else MINT
-        self.canvas.create_oval(308, 39, 318, 49, fill=badge, outline="")
-        self.text(329, 35, status, 13, badge, bold=True)
+        draw_status(self.canvas, status, warning)
         self.canvas.create_line(308, 505, 940, 505, fill=LINE)
 
     def ask(self, title, steps, actions, *, status="READ ONLY   /   NO MOTOR COMMANDS", fields=(),
@@ -104,8 +110,8 @@ class SetupWindow:
         for index, label in enumerate(fields):
             left = 308 + 320 * index
             self.text(left, 388, label, 14, MUTED, bold=True)
-            entry = tk.Entry(self.canvas, font=(FONT, -18), bg=SIDEBAR, fg=WHITE, insertbackground=MINT,
-                             highlightthickness=2, highlightbackground=LINE, highlightcolor=MINT, relief="flat")
+            entry = tk.Entry(self.canvas, font=(FONT, -18), bg=PANEL, fg=WHITE, insertbackground=WHITE,
+                             highlightthickness=2, highlightbackground=LINE, highlightcolor=WHITE, relief="flat")
             entry.place(x=left, y=414, width=299, height=44)
             self.widgets.append(entry)
             entries.append(entry)
@@ -117,7 +123,8 @@ class SetupWindow:
         width = 194 if len(actions) > 1 else 244
         for index, (value, label) in enumerate(actions):
             left = 940 - width - (len(actions) - index - 1) * (width + 10)
-            self.button(left, 534, width, label, lambda value=value: self.result.set(value), primary=True)
+            self.button(left, 534, width, label, lambda value=value: self.result.set(value),
+                        primary=index == len(actions) - 1)
         if entries:
             entries[0].focus_set()
         self.root.wait_variable(self.result)
@@ -137,7 +144,7 @@ class SetupWindow:
                 while not result.done():
                     fraction = min(0.98, (time.monotonic() - started) / 2.1)
                     self.canvas.delete("progress")
-                    self.canvas.create_rectangle(308, 215, 308 + 630 * fraction, 220, fill=MINT, outline="", tags="progress")
+                    self.canvas.create_rectangle(308, 215, 308 + 630 * fraction, 220, fill=WHITE, outline="", tags="progress")
                     self.root.update()
                     time.sleep(0.03)
                 return result.result()
@@ -207,6 +214,6 @@ class SetupWindow:
         self.text(308, 158, f"{attempts} attempt{'s' if attempts != 1 else ''}    /    {totals['commands']} policy commands    /    {totals['frames']} frames", 18)
         self.text(308, 208, str(totals["reason"])[:300], 16, MUTED, width=610)
         message = "Torque off verified. Disconnect motor power." if totals["torque"] == "released" else "Torque was not enabled."
-        self.text(308, 365, message if safe else "Cut motor power now. Torque may still be on.", 18, MINT if safe else AMBER, bold=True)
+        self.text(308, 365, message if safe else "Cut motor power now. Torque may still be on.", 18, WHITE, bold=True)
         self.button(696, 534, 244, "Close", lambda: self.result.set("close"), primary=True)
         self.root.wait_variable(self.result)

@@ -14,9 +14,8 @@ from tkinter import messagebox
 from hardware.calibration import ARM_JOINTS, load_arm_calibration
 from hardware.check_arm import follower_port
 from hardware.gain_test import MAX_DRIFT, run
-from hardware.setup_window import AMBER, BACKGROUND, FONT, LINE, MINT, MUTED, SIDEBAR, WHITE
+from hardware.setup_window import BLACK, FONT, LINE, MUTED, PANEL, WHITE, draw_status, make_button
 
-RED = "#ff7a7a"
 WIDTH, HEIGHT = 980, 610
 
 
@@ -27,9 +26,9 @@ class GainWindow:
         self.root = tk.Tk()
         self.root.title("SO-101  /  Gain test")
         self.root.resizable(False, False)
-        self.root.configure(bg=BACKGROUND)
+        self.root.configure(bg=BLACK)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self.canvas = tk.Canvas(self.root, width=WIDTH, height=HEIGHT, highlightthickness=0, bg=BACKGROUND)
+        self.canvas = tk.Canvas(self.root, width=WIDTH, height=HEIGHT, highlightthickness=0, bg=BLACK)
         self.canvas.pack()
         self.widgets = []
         self.events = Queue()
@@ -46,41 +45,32 @@ class GainWindow:
         return self.canvas.create_text(left, top, text=label, anchor="nw", fill=color, width=width, tags=tag,
                                        font=(FONT, -size, "bold" if bold else "normal"))
 
-    def button(self, left, top, width, label, action, color=MINT):
-        primary = color != LINE
-        button = tk.Label(self.canvas, text=label, bg=color, fg=BACKGROUND if primary else WHITE,
-                          font=(FONT, -15, "bold"), cursor="hand2", highlightthickness=2,
-                          highlightbackground=color, highlightcolor=WHITE)
-        button.place(x=left, y=top, width=width, height=46)
-        button.bind("<Button-1>", lambda event: action())
-        button.bind("<Enter>", lambda event: button.configure(highlightbackground=WHITE))
-        button.bind("<Leave>", lambda event: button.configure(highlightbackground=color))
-        self.widgets.append(button)
+    def button(self, left, top, width, label, action, primary=True):
+        self.widgets.append(make_button(self.canvas, left, top, width, label, action, primary))
 
-    def frame(self, status, badge, title):
+    def frame(self, status, warning, title):
         for widget in self.widgets:
             widget.destroy()
         self.widgets.clear()
         self.canvas.delete("all")
-        self.canvas.create_rectangle(0, 0, 266, HEIGHT, fill=SIDEBAR, outline="")
+        self.canvas.create_line(266, 0, 266, HEIGHT, fill=LINE)
         self.text(30, 30, "SO-101", 26, bold=True)
         self.text(30, 68, "Gain test", 16, MUTED)
         self.text(30, 142, "POSITION GAIN", 12, MUTED, bold=True)
         for index, gain in enumerate(self.args.gains):
             top = 183 + 49 * index
             verdict = self.results.get(gain)
-            color = MINT if verdict == "quiet" else RED if verdict else (AMBER if gain == self.current else MUTED)
+            color = WHITE if verdict or gain == self.current else MUTED
             if gain == self.current and not verdict:
-                self.canvas.create_rectangle(17, top - 10, 249, top + 29, fill=LINE, outline="")
+                self.canvas.create_rectangle(17, top - 10, 249, top + 29, fill=PANEL, outline="")
             self.canvas.create_oval(32, top + 2, 48, top + 18, outline=color, width=2,
-                                    fill=color if verdict else "")
+                                    fill=WHITE if verdict == "quiet" else "")
             self.text(64, top, f"P = {gain}", 16, WHITE if gain == self.current else color, bold=gain == self.current)
             if verdict:
                 self.text(160, top + 2, verdict, 13, color)
         self.text(30, 516, "SESSION", 12, MUTED, bold=True)
         self.text(30, 543, f"{self.args.serial}  /  {self.args.seconds:.0f} s per gain", 13)
-        self.canvas.create_oval(308, 39, 318, 49, fill=badge, outline="")
-        self.text(329, 35, status, 13, badge, bold=True)
+        draw_status(self.canvas, status, warning)
         self.text(307, 81, title, 31, bold=True)
         self.canvas.create_line(308, 505, 940, 505, fill=LINE)
 
@@ -93,7 +83,7 @@ class GainWindow:
 
     # ---------- screens ----------
     def checklist(self):
-        self.frame("TORQUE OFF", MINT, "Supported hold test")
+        self.frame("TORQUE OFF", False, "Supported hold test")
         gains = ", ".join(map(str, self.args.gains))
         self.steps([
             "Leave the arm resting on its support for the whole test. Ball off, base secured, hands clear.",
@@ -102,42 +92,42 @@ class GainWindow:
             f"{self.args.seconds:.0f} s, then the gain drops back and you say whether it was quiet.",
             "Listen and watch for buzzing, humming, trembling or a shivering paddle. Cut power at once if it shakes.",
         ])
-        self.button(308, 534, 95, "Exit", self.close, LINE)
+        self.button(308, 534, 95, "Exit", self.close, False)
         self.button(696, 534, 244, "Start hold test", self.start)
 
     def holding(self, gain, elapsed, stats):
         self.current = gain
         if self.state != "holding":
             self.state = "holding"
-            self.frame(f"TORQUE ON   /   P = {gain}", AMBER, f"Holding at P = {gain}")
-            self.text(308, 150, "Watch and listen. Cut motor power for any buzzing or shaking.", 17, AMBER)
+            self.frame(f"TORQUE ON   /   P = {gain}", True, f"Holding at P = {gain}")
+            self.text(308, 150, "Watch and listen. Cut motor power for any buzzing or shaking.", 17, WHITE)
             self.text(308, 240, "JOINT", 12, MUTED, bold=True)
             self.text(500, 240, "MAX DRIFT", 12, MUTED, bold=True)
             self.text(640, 240, "LOAD RANGE", 12, MUTED, bold=True)
             self.text(800, 240, "TEMP", 12, MUTED, bold=True)
-            self.button(696, 534, 244, "Stop now", self.stop, RED)
+            self.button(696, 534, 244, "Stop now", self.stop)
         self.canvas.delete("live")
         fraction = min(1.0, elapsed / self.args.seconds)
         self.canvas.create_rectangle(308, 200, 940, 205, fill=LINE, outline="", tags="live")
-        self.canvas.create_rectangle(308, 200, 308 + 632 * fraction, 205, fill=AMBER, outline="", tags="live")
+        self.canvas.create_rectangle(308, 200, 308 + 632 * fraction, 205, fill=WHITE, outline="", tags="live")
         for index, joint in enumerate(ARM_JOINTS):
             top = 268 + 40 * index
             item = stats[joint]
             drift = item["max_drift"]
             self.text(308, top, joint.replace("_", " ").capitalize(), 16, tag="live")
-            self.text(500, top, f"{drift} ticks", 16, RED if drift >= MAX_DRIFT else WHITE, tag="live")
+            self.text(500, top, f"{drift} ticks" + ("  TOO FAR" if drift >= MAX_DRIFT else ""), 16, tag="live")
             self.text(640, top, f"{item['load_min']} … {item['load_max']}", 16, tag="live")
             self.text(800, top, f"{item['max_temperature']} °C", 16, tag="live")
 
     def asking(self, gain):
         self.state = "asking"
         later = [value for value in self.args.gains if value > gain]
-        self.frame("TORQUE ON   /   ORIGINAL GAIN", AMBER, f"Was P = {gain} quiet?")
+        self.frame("TORQUE ON   /   ORIGINAL GAIN", True, f"Was P = {gain} quiet?")
         self.steps([
             f"The hold at P = {gain} is finished; the servos are back at their original gain.",
             "Quiet means no buzzing, humming, trembling or paddle shiver at all during the hold.",
         ])
-        self.button(308, 534, 300, "Noise or shaking: stop", lambda: self.respond("n"), RED)
+        self.button(308, 534, 300, "Noise or shaking: stop", lambda: self.respond("n"), False)
         label = f"Quiet: try P = {later[0]}" if later else "Quiet: finish"
         self.button(696, 534, 244, label, lambda: self.respond("y"))
 
@@ -145,7 +135,7 @@ class GainWindow:
         self.state = "done"
         self.current = None
         safe = report["torque"] in ("released", "never enabled")
-        self.frame("TORQUE OFF" if safe else "CUT MOTOR POWER NOW", MINT if safe else RED,
+        self.frame("TORQUE OFF" if safe else "CUT MOTOR POWER NOW", not safe,
                    "Test finished" if safe else "Torque not verified off")
         top = 152
         for item in report["holds"]:
@@ -157,22 +147,22 @@ class GainWindow:
             top += 34
         self.text(308, top + 14, f"Stop: {report['stop'] or 'completed'}", 15, MUTED, width=620)
         restored = "Original gains restored." if report["gains_restored"] else "Gains NOT restored: power-cycle the motors."
-        self.text(308, top + 60, restored, 15, MINT if report["gains_restored"] else RED)
+        self.text(308, top + 60, restored, 15, bold=not report["gains_restored"])
         self.text(308, 450, f"Saved {path}", 12, MUTED, width=620)
         self.text(308, 400, "Torque off verified. Disconnect motor power when done." if safe
-                  else "Cut motor power before touching the arm.", 17, MINT if safe else RED, bold=True)
+                  else "Cut motor power before touching the arm.", 17, bold=True)
         self.button(696, 534, 244, "Close", self.root.destroy)
 
     def failed(self, message):
         self.state = "done"
-        self.frame("NO MOTOR COMMANDS SENT", MINT, "Test did not start")
+        self.frame("NO MOTOR COMMANDS SENT", False, "Test did not start")
         self.text(308, 152, str(message), 17, width=620)
         self.button(696, 534, 244, "Close", self.root.destroy)
 
     # ---------- actions ----------
     def start(self):
         self.state = "holding-start"
-        self.frame("STARTING", AMBER, "Enabling torque")
+        self.frame("STARTING", True, "Enabling torque")
         self.text(308, 152, "Checking calibration, then torque on at the original gain.", 17)
         Thread(target=self.worker, daemon=True).start()
         self.root.after(30, self.poll)
