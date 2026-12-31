@@ -49,13 +49,13 @@ class Reference:
         offsets = [self.signs[name] * (ticks[name] - self.home[name]) for name in ARM_JOINTS]
         return ticks, np.asarray(offsets) * TICK_RAD
 
-    def preview_ticks(self, offsets):
+    def preview_ticks(self, offsets, limits=LIMITS):
         if len(offsets) != len(ARM_JOINTS):
             raise Stop("Expected five proposed tick offsets")
         goals = {}
         for joint, offset in zip(ARM_JOINTS, offsets):
             motor = self.arm[joint]
-            if type(offset) is not int or abs(offset) > LIMITS.target_offset_rad / TICK_RAD:
+            if type(offset) is not int or abs(offset) > limits.target_offset_rad / TICK_RAD:
                 raise Stop(f"{joint}: invalid proposed tick offset")
             goal = self.home[joint] + self.signs[joint] * offset
             if not motor.range_min + MIN_MARGIN <= goal <= motor.range_max - MIN_MARGIN:

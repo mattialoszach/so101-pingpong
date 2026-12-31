@@ -51,6 +51,10 @@ class PreviewLimits:
 
 
 LIMITS = PreviewLimits()
+# Wider wrist motion for faster balls, only on request: twice the goal speed, 9 instead of 6 degrees.
+# The servos lag about 90 ms, so the allowed following error grows with the speed.
+FAST_LIMITS = PreviewLimits(offset_rad=0.20, target_offset_rad=0.16, target_speed_rad_s=1.2,
+                            target_accel_rad_s2=24.0, following_error_rad=0.14)
 
 
 # Space arms powered control only for a ball like those the policy started from in
@@ -97,18 +101,18 @@ def check_time(now, frame_time, encoder_time):
         raise Stop("Camera and encoder samples too far apart")
 
 
-def bounded_step(raw, target, rate, dt, *, encoder_grid=False):
+def bounded_step(raw, target, rate, dt, *, encoder_grid=False, limits=LIMITS):
     """Limit the next target in radians relative to home; reserve braking distance."""
     desired = np.clip(five(raw, "policy output"), -1, 1) * BalanceEnv.action_scale / dt
-    acceleration = LIMITS.target_accel_rad_s2
+    acceleration = limits.target_accel_rad_s2
     change = acceleration * dt
 
     def speed_cap(remaining):
         braking = np.sqrt(change**2 + 2 * acceleration * np.maximum(remaining, 0)) - change
-        return np.minimum(braking, LIMITS.target_speed_rad_s)
+        return np.minimum(braking, limits.target_speed_rad_s)
 
-    lower = np.maximum(rate - change, -speed_cap(LIMITS.target_offset_rad + target))
-    upper = np.minimum(rate + change, speed_cap(LIMITS.target_offset_rad - target))
+    lower = np.maximum(rate - change, -speed_cap(limits.target_offset_rad + target))
+    upper = np.minimum(rate + change, speed_cap(limits.target_offset_rad - target))
     if np.any(lower > upper + 1e-10):
         raise Stop("No feasible target within acceleration and travel limits")
     next_rate = np.clip(desired, lower, upper)
@@ -122,7 +126,7 @@ def bounded_step(raw, target, rate, dt, *, encoder_grid=False):
         proposal = np.clip(np.rint(proposal / TICK_RAD), first, last) * TICK_RAD
         increment = proposal - target
         next_rate = increment / dt
-    if (not np.isfinite(proposal).all() or np.any(np.abs(proposal) > LIMITS.target_offset_rad + 1e-10)
+    if (not np.isfinite(proposal).all() or np.any(np.abs(proposal) > limits.target_offset_rad + 1e-10)
             or np.any(np.abs(increment) > BalanceEnv.action_scale + 1e-10)):
         raise Stop("Proposed target outside preview envelope")
     return proposal, next_rate, increment / BalanceEnv.action_scale
@@ -147,6 +151,8 @@ def load_models(policy=POLICY):
 class Controller:
     max_coast = MAX_COAST
     coast_per_s = COAST_PER_S
+    limits = LIMITS
+    offset_limits = np.full(ACTION_DIM, LIMITS.offset_rad)
 
     def __init__(self, actor, estimator, *, simulated=False, encoder_grid=False, powered=False, predict_s=0.0):
         if powered and (simulated or not encoder_grid):
@@ -196,7 +202,7 @@ class Controller:
         offsets = five(offsets, "hold goal")
         if not self.powered or self.previous_time is not None:
             raise Stop("Set the hold goal before the first powered sample")
-        if np.any(np.abs(offsets) > LIMITS.target_offset_rad):
+        if np.any(np.abs(offsets) > LIMITS.target_offset_rad):          # wide limits never widen the start
             raise Stop("Hold goal outside the target envelope")
         self.hold = offsets
 
@@ -318,7 +324,7 @@ class Controller:
     def _measure(self, angles, timestamp, record):
         angles = five(angles, "encoder sample")
         record["offset_rad"] = angles.tolist()
-        if np.any(np.abs(angles) > LIMITS.offset_rad):
+        if np.any(np.abs(angles) > self.offset_limits):
             raise Stop("Measured position outside preview envelope")
         if self.previous_time is None:
             if self.powered and self.hold is None:
@@ -356,8 +362,9 @@ class Controller:
     def _propose(self, row, record):
         raw = five(self.raw_action(row, record), "policy output")
         record["raw_action"] = raw.tolist()
-        target, rate, command = bounded_step(raw, self.target, self.rate, PERIOD, encoder_grid=self.encoder_grid)
-        if np.any(np.abs(target - self.previous) > LIMITS.following_error_rad):
+        target, rate, command = bounded_step(raw, self.target, self.rate, PERIOD, encoder_grid=self.encoder_grid,
+                                             limits=self.limits)
+        if np.any(np.abs(target - self.previous) > self.limits.following_error_rad):
             raise Stop("Proposed target too far from measured joints")
         record.update(proposed_offset_rad=target.tolist(), proposed_speed_rad_s=rate.tolist(),
                       bounded_action=command.tolist(), limited=not np.allclose(raw, command))
