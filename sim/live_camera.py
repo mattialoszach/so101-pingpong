@@ -14,7 +14,9 @@ from sim.env import BalanceEnv, push_schedule
 from sim.eval_camera import CameraPolicy
 from sim.model import CONTROL_HZ, load_profile
 from sim.snapshots import visual_model
-from sim.train_estimator import frozen_actor
+from pathlib import Path
+
+from sim.train_estimator import POLICY, frozen_actor
 from sim.wrist import distortion_map, render, scene
 from vision.estimator import load_estimator
 from vision.tracking import PROFILE
@@ -47,7 +49,7 @@ def run(viewer, env, capture, actor, estimator, keys, args):
     state, _ = env.reset(seed=0)
     position, height, _ = env.ball_state()
     image = capture(position, height)
-    measurement = "Neural XY  /  filtered velocity  /  frozen PPO"
+    measurement = f"Neural XY  /  filtered velocity  /  {args.policy.name}"
     push_count = 0
     flash_until = 0
     seed = None
@@ -62,12 +64,13 @@ def run(viewer, env, capture, actor, estimator, keys, args):
                 seed = int(rng.integers(1 << 31))
                 state, _ = env.reset(seed=seed)
                 env.pushes = push_schedule(np.random.default_rng(seed + 777), args.nudges)
-                policy = CameraPolicy(actor, estimator, env.radius)
+                policy = CameraPolicy(actor, estimator, env.radius, args.camera_delay)
                 running, paused = True, False
                 number += 1
                 push_count = flash_until = 0
                 deadline = time.monotonic()
-                print(f"Episode {number}: seed {seed}, command delay {env.latency} ticks", flush=True)
+                print(f"Episode {number}: seed {seed}, command delay {env.latency} ticks, "
+                      f"camera delay {args.camera_delay} frames", flush=True)
             elif key == glfw.KEY_SPACE and running:
                 paused = not paused
                 deadline = time.monotonic()
@@ -119,12 +122,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, help="repeatable sequence of randomized episodes")
     parser.add_argument("--nudges", type=int, choices=(0, 1, 2), default=2, help="scheduled pushes per episode")
+    parser.add_argument("--policy", type=Path, default=POLICY, help="checksummed policy in weights/")
+    parser.add_argument("--profile", type=Path, default=PROFILE,
+                        help="physics profile, e.g. configs/real-retaped.json for the measured arm")
+    parser.add_argument("--camera-delay", type=int, default=0, help="frames of camera age (3 = ~100 ms, as measured)")
     args = parser.parse_args()
     if args.seed is not None and args.seed < 0:
         parser.error("--seed must be nonnegative")
     torch.set_num_threads(1)
-    actor, estimator = frozen_actor(), load_estimator()
-    profile = load_profile(PROFILE)
+    actor, estimator = frozen_actor(args.policy), load_estimator()
+    profile = load_profile(args.profile)
     env = BalanceEnv(profile)
     visual = visual_model(profile)
     data = mujoco.MjData(visual)

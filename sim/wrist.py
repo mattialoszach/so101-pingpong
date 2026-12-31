@@ -77,7 +77,7 @@ def scene(profile, render_size):
     return model, data
 
 
-def render(renderer, data, mapping, xy_mm=None, *, height_m=None):
+def render(renderer, data, mapping, xy_mm=None, *, height_m=None, show_target=True):
     model = renderer.model
     blade = data.body("paddle")
     ball = data.joint("ball_joint").qpos[:3]
@@ -89,7 +89,7 @@ def render(renderer, data, mapping, xy_mm=None, *, height_m=None):
         ball[:] = blade.xpos + blade.xmat.reshape(3, 3) @ np.r_[np.array(xy_mm) / 1000, height_m]
     mujoco.mj_forward(model, data)
     options = mujoco.MjvOption()
-    options.geomgroup[2] = int(xy_mm is None)
+    options.geomgroup[2] = int(xy_mm is None and show_target)
     renderer.update_scene(data, camera="wrist", scene_option=options)
     for camera in renderer.scene.camera:
         extra = (camera.frustum_top - camera.frustum_bottom) * (renderer.height / SIZE[1] - 1) / 2

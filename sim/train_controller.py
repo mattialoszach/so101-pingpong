@@ -74,7 +74,8 @@ def train(args):
         settings = {key: getattr(args, key) for key in ("iters", "workers", "envs_per_worker", "steps", "seed",
                                                        "lr", "gamma", "lam", "reward_scale", "save_every")}
         start, best = 0, -1.0
-        settings.update(push_ramp=args.push_ramp, init=args.init.name if args.init else None)
+        settings.update(push_ramp=args.push_ramp, init=args.init.name if args.init else None,
+                        transfer=bool(args.init and args.transfer))
     count = settings["workers"] * settings["envs_per_worker"] * settings["steps"]
     if count < 16 or count % 8:
         raise ValueError("rollout size must be divisible by eight, with at least two samples per minibatch")
@@ -91,8 +92,8 @@ def train(args):
         torch.set_rng_state(checkpoint["rng"])
     elif args.init:
         initial = torch.load(args.init, map_location="cpu", weights_only=True)
-        if initial.get("profile") != profile:
-            raise ValueError("warm start requires the same simulation profile")
+        if initial.get("profile") != profile and not args.transfer:
+            raise ValueError("warm start requires the same simulation profile (or --transfer)")
         model.load_state_dict(initial["model"])
     folder.mkdir(parents=True, exist_ok=args.resume)
     (folder / "config.json").write_text(json.dumps({"settings": settings, "profile": profile}, indent=2))
@@ -152,6 +153,8 @@ def main():
     parser.add_argument("--profile", type=Path, default=TAPED)
     parser.add_argument("--resume", action="store_true", help="restore profile and training settings from last.pt")
     parser.add_argument("--init", type=Path, help="warm start model weights with a fresh optimizer")
+    parser.add_argument("--transfer", action="store_true",
+                        help="with --init: allow weights trained on a different profile (fine-tune to new physics)")
     parser.add_argument("--push-ramp", type=int, default=0, help="updates to full push strength; zero disables pushes")
     parser.add_argument("--stop-at", type=int, help="pause at this absolute iteration without changing LR decay")
     parser.add_argument("--iters", type=int, default=9500)

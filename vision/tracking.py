@@ -8,7 +8,7 @@ from vision.extrinsics import BALL_Z, FACE, LENS, RADIUS, SIZE, Pose, inspect_ba
 
 
 PROFILE = LENS.parents[1] / "wrist-retaped.json"
-SESSION = "20261222-125323"
+SESSION = "20261223-140228"
 HZ = 30
 MAX_DT = 1.5 / HZ
 
@@ -43,7 +43,8 @@ class Tracker:
         self.previous_m = None
         self.velocity = np.zeros(2)
 
-    def observe(self, frame, timestamp):
+    def observe(self, frame, timestamp, *, max_dt=MAX_DT, coast=False):
+        """`coast` (powered control only): a missed detection keeps the track and reports a prediction."""
         if not np.isfinite(timestamp):
             raise ValueError("Expected a finite monotonic timestamp")
         elapsed = None if self.last_time is None else timestamp - self.last_time
@@ -60,7 +61,7 @@ class Tracker:
             except ValueError:
                 status = "ambiguous"
         if self.estimator is not None:
-            if self.previous_m is None or not 0 < elapsed <= MAX_DT:
+            if self.previous_m is None or not 0 < elapsed <= max_dt:
                 self.estimator.reset()
             if ball is not None:
                 position = self.estimator.position(ball)
@@ -68,22 +69,26 @@ class Tracker:
                     ball, status, rejection = None, "missing", "estimator_range"
                 else:
                     ball.xy_mm = position * 1000
-            if ball is None:
+            if ball is None and not (coast and self.previous_m is not None):
                 self.estimator.reset()
         row = dict(timestamp_s=timestamp, dt_s=elapsed, status=status, rejection=rejection, x_mm=None, y_mm=None,
                    vx_m_s=None, vy_m_s=None, diameter_mm=None)
-        if ball is None:
+        if ball is None and coast and self.previous_m is not None and 0 < elapsed <= max_dt:
+            self.previous_m = self.previous_m + self.velocity * elapsed      # constant-velocity prediction
+            row.update(status="coasting", x_mm=1000 * self.previous_m[0], y_mm=1000 * self.previous_m[1],
+                       vx_m_s=self.velocity[0], vy_m_s=self.velocity[1])
+        elif ball is None:
             self.previous_m = None
             self.velocity.fill(0)
         else:
             position = ball.xy_mm / 1000
-            if self.previous_m is not None and 0 < elapsed <= MAX_DT:
+            if self.previous_m is not None and 0 < elapsed <= max_dt:
                 difference = (position - self.previous_m) / elapsed
                 self.velocity += (1 - 0.5 ** (HZ * elapsed)) * (difference - self.velocity)
                 row["status"] = "tracking"
             else:
                 if self.previous_m is not None:
-                    row["status"] = "gap" if elapsed > MAX_DT else "clock_reset"
+                    row["status"] = "gap" if elapsed > max_dt else "clock_reset"
                 self.velocity.fill(0)
             self.previous_m = position
             row.update(x_mm=ball.xy_mm[0], y_mm=ball.xy_mm[1], diameter_mm=ball.inferred_diameter_mm,

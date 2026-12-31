@@ -17,7 +17,7 @@ from vision.tracking import HZ, PROFILE, Tracker, retaped_pose
 
 
 def camera_observation(row, proprioception, radius):
-    if row is None or row["status"] not in ("acquired", "tracking"):
+    if row is None or row["status"] not in ("acquired", "tracking", "coasting"):
         return None
     position = np.array([row["x_mm"], row["y_mm"]]) / (1000 * radius)
     speed = np.array([row["vx_m_s"], row["vy_m_s"]]) / VELOCITY_SCALE

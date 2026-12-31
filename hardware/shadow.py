@@ -10,9 +10,9 @@ import cv2
 import numpy as np
 
 from hardware.calibration import ARM_JOINTS, load_arm_calibration
-from hardware.check_arm import MIN_MARGIN, checked_ticks, follower_port, read, verify
-from hardware.check_direction import compare
-from hardware.control import LIMITS, Stop
+from hardware.check_arm import MAX_SPREAD, MIN_MARGIN, checked_ticks, follower_port, read, verify
+from hardware.control import LIMITS, TICK_RAD, Stop
+from hardware.reference import validate
 from vision.extrinsics import SIZE
 
 
@@ -23,11 +23,23 @@ class Reference:
     signs: dict
     serial: str
 
-    def sample(self, bus):
+    def start_ticks(self, path):
+        if path is None:
+            return self.home.copy()
+        report = json.loads(path.read_text())
+        if not isinstance(report, dict) or report.get("adapter_serial") != self.serial:
+            raise Stop("Start recording does not match the follower adapter")
+        ticks = checked_ticks(report, self.arm)
+        for joint in ARM_JOINTS:
+            if abs(ticks[joint] - self.home[joint]) > MAX_SPREAD:
+                raise Stop(f"{joint}: recorded start does not match the verified level pose")
+        return ticks
+
+    def sample(self, bus, torque=0):
         ticks = {}
         for motor_id, joint in enumerate(ARM_JOINTS, 1):
-            if read(bus, motor_id, "torque_enable", retries=0) != 0:
-                raise Stop(f"{joint}: expected torque off")
+            if read(bus, motor_id, "torque_enable", retries=0) != torque:
+                raise Stop(f"{joint}: expected torque {'on' if torque else 'off'}")
             position = read(bus, motor_id, "present_position", retries=0)
             motor = self.arm[joint]
             if (type(position) is not int or not motor.range_min + MIN_MARGIN <= position
@@ -35,37 +47,27 @@ class Reference:
                 raise Stop(f"{joint}: invalid encoder reading or insufficient range margin")
             ticks[joint] = position
         offsets = [self.signs[name] * (ticks[name] - self.home[name]) for name in ARM_JOINTS]
-        return ticks, np.asarray(offsets) * (2 * np.pi / 4095)
+        return ticks, np.asarray(offsets) * TICK_RAD
+
+    def preview_ticks(self, offsets):
+        if len(offsets) != len(ARM_JOINTS):
+            raise Stop("Expected five proposed tick offsets")
+        goals = {}
+        for joint, offset in zip(ARM_JOINTS, offsets):
+            motor = self.arm[joint]
+            if type(offset) is not int or abs(offset) > LIMITS.target_offset_rad / TICK_RAD:
+                raise Stop(f"{joint}: invalid proposed tick offset")
+            goal = self.home[joint] + self.signs[joint] * offset
+            if not motor.range_min + MIN_MARGIN <= goal <= motor.range_max - MIN_MARGIN:
+                raise Stop(f"{joint}: proposed tick outside range margin")
+            goals[joint] = goal
+        return goals
 
 
 def reference(path, calibration, serial):
     arm = load_arm_calibration(calibration)
     manifest = json.loads(path.read_text())
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("directions"), dict) or "home" not in manifest:
-        raise Stop("Expected a reference manifest with home and directions")
-
-    def report(filename):
-        data = json.loads((path.parent / filename).read_text())
-        if not isinstance(data, dict) or not serial or data.get("adapter_serial") != serial:
-            raise Stop("Missing or mismatched adapter identity in evidence")
-        return data
-
-    home = report(manifest["home"])
-    ticks = checked_ticks(home, arm)
-    if home["kind"] != "level_candidate":
-        raise Stop("Need a measured two-axis level candidate, not an observation")
-    if set(manifest["directions"]) != set(ARM_JOINTS):
-        raise Stop("Need direction evidence for exactly the five arm joints")
-    signs = {}
-    for joint in ARM_JOINTS:
-        if arm[joint].drive_mode != 0:
-            raise Stop(f"{joint}: unsupported calibration drive mode")
-        entry = manifest["directions"][joint]
-        paths = entry["reports"]
-        if not isinstance(paths, list) or len(paths) != 3:
-            raise Stop(f"{joint}: require before, displaced and returned reports")
-        comparison = compare([report(name) for name in paths], arm, joint, entry["direction"])
-        signs[joint] = comparison["provisional_sign"]
+    ticks, signs = validate(manifest, path.parent, arm, serial)
     return Reference(arm, ticks, signs, serial)
 
 
@@ -99,7 +101,7 @@ def capture_frames(index, latest, done):
 
 
 @contextmanager
-def live_samples(reference, index):
+def live_samples(reference, index, before_camera):
     import rustypot
 
     model, definition = rustypot.find_model("sts3215")
@@ -108,6 +110,11 @@ def live_samples(reference, index):
     port = follower_port(reference.serial)
     motors = {motor_id: definition for motor_id in range(1, 6)}
     with rustypot.Bus(port, 1_000_000, 0.02, motors) as bus:
+        verify(bus, reference.arm, model)
+        for motor_id in motors:
+            if read(bus, motor_id, "angular_resolution") != 1:
+                raise Stop(f"Motor {motor_id}: expected single-turn encoder resolution")
+        before_camera(lambda: reference.sample(bus)[0])
         verify(bus, reference.arm, model)
         latest = Queue(maxsize=1)
         done = Event()

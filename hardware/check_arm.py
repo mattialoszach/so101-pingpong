@@ -17,6 +17,10 @@ MAX_TILT_DEG = 0.5
 SAMPLES = 21
 
 
+class MotorReadError(ValueError):
+    """A register read failed before the servo returned a usable response."""
+
+
 def follower_port(serial):
     from serial.tools.list_ports import comports
 
@@ -33,7 +37,7 @@ def read(bus, motor_id, register, *, retries=1):
     try:
         value, status = bus.read_register_with_error(motor_id, register, retries=retries)
     except (OSError, RuntimeError) as error:
-        raise ValueError(f"Motor {motor_id} {register}: {error}") from error
+        raise MotorReadError(f"Motor {motor_id} {register}: {error}") from error
     if status:
         raise ValueError(f"Motor {motor_id} {register}: error status 0x{status:02x}")
     return value
@@ -91,7 +95,8 @@ def assess(arm, samples, level_deg):
                 joints=joints, issues=issues, samples=samples)
 
 
-def checked_ticks(report, arm):
+def verified_assessment(report, arm):
+    """Recompute the report for display, including any failed position screens."""
     if (report["model_number"] != 777 or report["calibration_matched"] is not True
             or report["torque_off_at_start_and_end"] is not True):
         raise ValueError("Expected a verified five-joint, torque-off STS3215 report")
@@ -101,23 +106,49 @@ def checked_ticks(report, arm):
     for row in samples:
         ticks = row["ticks"]
         if (not isinstance(ticks, dict) or set(ticks) != set(ARM_JOINTS)
-                or any(type(value) is not int for value in ticks.values())):
+                or any(type(value) is not int or not 0 <= value <= 4095 for value in ticks.values())):
             raise ValueError("Invalid five-joint sample")
     tilt = report["measured_tilt_deg"]
     if tilt is not None and (not isinstance(tilt, list) or len(tilt) != 2
                              or any(type(value) not in (float, int) or not math.isfinite(value) for value in tilt)):
         raise ValueError("Expected two finite tilt readings")
     checked = assess(arm, samples, tilt)
-    if checked["issues"]:
-        raise ValueError("; ".join(checked["issues"]))
     if any(report[key] != value for key, value in checked.items()):
         raise ValueError("Report disagrees with samples or supplied calibration")
+    return checked
+
+
+def checked_ticks(report, arm):
+    checked = verified_assessment(report, arm)
+    if checked["issues"]:
+        raise ValueError("; ".join(checked["issues"]))
     return {joint: checked["joints"][joint]["median_ticks"] for joint in ARM_JOINTS}
 
 
-def main():
+def capture(arm, serial, calibration, level_deg, folder):
     import rustypot
 
+    port = follower_port(serial)
+    model, definition = rustypot.find_model("sts3215")
+    if model != 777:
+        raise ValueError("Unexpected follower model")
+    motors = {motor_id: definition for motor_id in range(1, 6)}
+    print(f"Read-only: {port}, IDs 1-5. Keep the arm supported and still.", flush=True)
+    with rustypot.Bus(port, 1_000_000, 0.12, motors) as bus:
+        samples = sample(bus, arm, model)
+    report = assess(arm, samples, level_deg)
+    now = datetime.now().astimezone()
+    report.update(checked_at=now.isoformat(), adapter_serial=serial, calibration_file=calibration.name,
+                  model_number=model, calibration_matched=True, torque_off_at_start_and_end=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{now:%Y%m%d-%H%M%S-%f}-{report['kind']}.json"
+    with path.open("x") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    return path, report
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True, help="USB serial number of the follower adapter")
     parser.add_argument("--file", type=Path, default=DEFAULT_FILE, help="existing LeRobot calibration")
@@ -128,22 +159,7 @@ def main():
         parser.error("provide two finite measured angles")
     try:
         arm = load_arm_calibration(args.file)
-        port = follower_port(args.serial)
-        model, definition = rustypot.find_model("sts3215")
-        motors = {motor_id: definition for motor_id in range(1, 6)}
-        print(f"Read-only: {port}, IDs 1-5. Keep the arm supported and still.", flush=True)
-        with rustypot.Bus(port, 1_000_000, 0.12, motors) as bus:
-            samples = sample(bus, arm, model)
-        report = assess(arm, samples, args.level_deg)
-        now = datetime.now().astimezone()
-        report.update(checked_at=now.isoformat(), adapter_serial=args.serial, calibration_file=args.file.name, model_number=model,
-                      calibration_matched=True, torque_off_at_start_and_end=True)
-        folder = Path("outputs/hardware")
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{now:%Y%m%d-%H%M%S-%f}-{report['kind']}.json"
-        with path.open("x") as stream:
-            json.dump(report, stream, indent=2, allow_nan=False)
-            stream.write("\n")
+        path, report = capture(arm, args.serial, args.file, args.level_deg, Path("outputs/hardware"))
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Arm check stopped: {error}\n")
     print("Five calibrations matched. Torque off at start and end. No motion authorized.")

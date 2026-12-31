@@ -19,12 +19,16 @@ from vision.tracking import HZ, PROFILE, retaped_pose
 POLICY = ROOT / "weights/taped-recovery-100.pt"
 
 
-def frozen_actor():
-    digest = sha256(POLICY.read_bytes()).hexdigest()
-    if f"{digest}  weights/{POLICY.name}" not in (ROOT / "weights/SHA256SUMS").read_text().splitlines():
+def frozen_actor(path=POLICY):
+    """A checksummed policy from weights/ (default: the bundled recovery policy)."""
+    path = Path(path)
+    if path.resolve().parent != (ROOT / "weights").resolve():
+        raise ValueError("Policies must be installed in weights/ and listed in weights/SHA256SUMS")
+    digest = sha256(path.read_bytes()).hexdigest()
+    if f"{digest}  weights/{path.name}" not in (ROOT / "weights/SHA256SUMS").read_text().splitlines():
         raise ValueError("Frozen policy checksum mismatch")
     controller = ActorCritic()
-    controller.load_state_dict(torch.load(POLICY, map_location="cpu", weights_only=True)["model"])
+    controller.load_state_dict(torch.load(path, map_location="cpu", weights_only=True)["model"])
     return controller.eval().requires_grad_(False).actor
 
 
