@@ -6,6 +6,7 @@ import numpy as np
 
 from hardware.calibration import ARM_JOINTS
 from hardware.control import LIMITS, PERIOD, Stop
+from vision import theme
 
 
 TOLERANCE = 2
@@ -37,8 +38,8 @@ class StartPanel:
                 self.clicked = name
 
     def draw(self, values, target, delta, status, simulated, *, snapshot=False, issues=(), offline=False):
-        canvas = np.full((540, 1080, 3), (32, 25, 19), np.uint8)
-        white, muted, green, amber = (248, 245, 238), (176, 163, 149), (164, 228, 111), (94, 189, 255)
+        canvas = np.full((540, 1080, 3), theme.BLACK, np.uint8)
+        black, line, muted, white = map(theme.bgr, (theme.BLACK, theme.LINE, theme.MUTED, theme.WHITE))
 
         def text(left, top, label, color=white, size=0.59):
             cv2.putText(canvas, label, (left, top), cv2.FONT_HERSHEY_SIMPLEX, size, color, 1, cv2.LINE_AA)
@@ -46,7 +47,7 @@ class StartPanel:
         mode = self.mode or ("ARM SNAPSHOT" if snapshot else "SIMULATION" if simulated else "READ-ONLY SHADOW")
         if offline:
             mode = "SAVED SNAPSHOT   /   OFFLINE"
-        text(40, 50, "SO-101   /   " + mode, green)
+        text(40, 50, "SO-101   /   " + mode)
         text(40, 110, "Start pose", size=1.0)
         text(40, 147, "Model offsets in ticks" if simulated else "Recorded encoder positions in ticks", muted)
         for left, label in zip((40, 248, 373, 488), ("JOINT", "SAMPLE" if snapshot else "CURRENT", "START", "DELTA")):
@@ -56,11 +57,12 @@ class StartPanel:
             text(40, top, joint.replace("_", " ").title())
             text(248, top, str(values[joint]))
             text(373, top, str(target[joint]))
-            text(488, top, f"{delta[index]:+d}", green if abs(delta[index]) <= self.tolerance else amber)
-        text(650, 108, status, green if self.enabled == "start" else amber, 0.72)
+            text(488, top, f"{delta[index]:+d}" + ("" if abs(delta[index]) <= self.tolerance else "  move"),
+                 muted if abs(delta[index]) <= self.tolerance else white)
+        text(650, 108, status, size=0.72)
         if issues:
             for index, issue in enumerate(issues[:2]):
-                text(650, 149 + 29 * index, issue, amber, 0.46)
+                text(650, 149 + 29 * index, issue, size=0.46)
         else:
             text(650, 149, f"All five joints must be within {self.tolerance} ticks.", muted, 0.52)
             note = self.note or ("Virtual ball placed on Start." if simulated else "Motor output disabled. No auto-return.")
@@ -69,11 +71,10 @@ class StartPanel:
             if name == "return" and not simulated and not snapshot:
                 continue
             active = self.enabled == name
-            color = green if active else (64, 54, 45)
-            cv2.rectangle(canvas, (left, top), (right, bottom), color, -1)
+            cv2.rectangle(canvas, (left, top), (right, bottom), white if active else line, -1 if active else 1)
             label = {"return": "Read arm again" if snapshot and not offline else "Return to start",
                      "start": self.start_label, "stop": "Exit"}[name]
-            text(left + 20, top + 37, label, (32, 25, 19) if active else white if name == "stop" else muted, 0.66)
+            text(left + 20, top + 37, label, black if active else white if name == "stop" else muted, 0.66)
         text(40, 502, self.footer or "No motor output    /    Q or Esc to exit    /    Not a physical E-stop", muted, 0.51)
         return canvas
 
@@ -91,7 +92,7 @@ class StartPanel:
         elif outside:
             detail = "Outside model range: " + outside[0].replace("_", " ")
         cv2.putText(canvas, "Return path (model only)    /    " + detail, (40, 465), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.53, (94, 189, 255) if blocked else (176, 163, 149), 1, cv2.LINE_AA)
+                    0.53, theme.bgr(theme.WHITE if blocked else theme.MUTED), 1, cv2.LINE_AA)
         cv2.imshow(self.title, canvas)
         while not self.clicked:
             key = cv2.waitKey(30) & 255

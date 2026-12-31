@@ -22,6 +22,7 @@ from sim.check_pose import return_screen
 from sim.env import BalanceEnv
 from sim.model import CONTROL_HZ, load_profile
 from sim.wrist import distortion_map, render, scene
+from vision import theme
 from vision.extrinsics import LENS, SIZE
 from vision.tracking import PROFILE, SESSION
 
@@ -124,46 +125,49 @@ REASONS = dict(
 
 
 def dashboard(frame, record, mode, *, powered=False, title=TITLE):
-    canvas = np.full((540, 1080, 3), (34, 27, 20), np.uint8)
+    canvas = np.full((540, 1080, 3), theme.BLACK, np.uint8)
+    black, muted, white = map(theme.bgr, (theme.BLACK, theme.MUTED, theme.WHITE))
     canvas[66:471, :720] = cv2.resize(frame, (720, 405), interpolation=cv2.INTER_AREA)
 
-    def text(left, top, label, color=(235, 235, 235), scale=0.55):
+    def text(left, top, label, color=white, scale=0.55):
         cv2.putText(canvas, label, (left, top), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
 
-    banner, color = ("TORQUE ON", (94, 189, 255)) if powered else ("NO MOTOR OUTPUT", (168, 240, 110))
-    text(18, 38, f"{mode.upper()}   /   {banner}   /   {record['state'].upper()}", color, 0.72)
+    def notice(headline, detail, strong):
+        """Over the picture: white when the operator can act, black with a white outline while waiting."""
+        cv2.rectangle(canvas, (0, 66), (719, 126), white if strong else black, cv2.FILLED)
+        cv2.rectangle(canvas, (0, 66), (719, 126), white, 1)
+        text(16, 96, headline, black if strong else white, 0.8)
+        text(16, 118, detail, black if strong else white, 0.5)
+
+    if powered:                                              # torque on: a white block
+        cv2.rectangle(canvas, (10, 12), (161, 50), white, cv2.FILLED)
+    text(18, 38, "TORQUE ON" if powered else "NO MOTOR OUTPUT", black if powered else white, 0.72)
+    text(180 if powered else 250, 38, f"{mode.upper()}   /   {record['state'].upper()}", white, 0.72)
     text(735, 38, f"Tick {record['tick']}   |   {record['processing_ms']:.1f} ms processing")
     row = record.get("ball", dict(status="homing", rejection=None, x_mm=None))
     text(735, 93, f"Wrist: {row['rejection'] or row['status']}")
     if row["x_mm"] is not None:
         text(735, 130, f"XY  {row['x_mm']:+.1f}, {row['y_mm']:+.1f} mm")
         text(735, 161, f"V    {row['vx_m_s']:+.3f}, {row['vy_m_s']:+.3f} m/s")
-    text(735, 216, "Joint           measured / proposed", (90, 185, 255))
+    text(735, 216, "Joint           measured / proposed", muted)
     for index, joint in enumerate(ARM_JOINTS):
         top = 257 + index * 35
         text(735, top, joint)
         text(888, top, f"{record['offset_rad'][index]:+.3f}")
         text(985, top, f"{record['proposed_offset_rad'][index]:+.3f}" if "proposed_offset_rad" in record else "---")
     if record["state"] == "holding":
-        cv2.rectangle(canvas, (0, 66), (720, 126), (20, 110, 190), cv2.FILLED)
-        text(16, 96, "WAITING FOR THE BALL  -  arm holds its pose", (255, 255, 255), 0.8)
-        text(16, 118, "Starts moving by itself when the ball is back. Q: stop", (235, 235, 235), 0.5)
-        text(735, 447, REASONS.get(record["holding"], record["holding"])[:38], color)
+        notice("WAITING FOR THE BALL  -  arm holds its pose", "Starts moving by itself when the ball is back. Q: stop", False)
+        text(735, 447, REASONS.get(record["holding"], record["holding"])[:38])
     elif record["state"] == "place ball":
         seen, waiting = ball_ready(row) if powered else (row["status"] in ("acquired", "tracking"), None)
-        fill = (60, 150, 40) if seen else (20, 110, 190)
-        overlay = canvas[66:126, :720].copy()
-        cv2.rectangle(overlay, (0, 0), (720, 60), fill, cv2.FILLED)
-        canvas[66:126, :720] = cv2.addWeighted(overlay, 0.82, canvas[66:126, :720], 0.18, 0)
         headline = ("BALL READY  -  press SPACE to start" if seen else "BALL DETECTED  -  NOT READY" if waiting
                     else "NO BALL DETECTED")
         detail = ("Hands clear first" if seen else waiting
                   or REASONS.get(row["rejection"] or row["status"], row["rejection"] or row["status"]))
-        text(16, 96, headline, (255, 255, 255), 0.8)
-        text(16, 118, detail, (235, 235, 235), 0.5)
+        notice(headline, detail, seen)
         if record.get("wait_left_s") is not None:
-            text(600, 118, f"{record['wait_left_s']:4.1f} s left", (255, 255, 255), 0.5)
-        text(735, 447, "Hands clear? SPACE to arm" if seen else "Place ball near centre", color)
+            text(600, 118, f"{record['wait_left_s']:4.1f} s left", black if seen else white, 0.5)
+        text(735, 447, "Hands clear? SPACE to arm" if seen else "Place ball near centre")
     else:
         text(735, 447, "Offsets in rad  /  " + ("limited" if record.get("limited") else "sent" if powered else "preview only"))
     text(18, 512, "Q / Esc: stop policy, servos hold last goal     |     Not a physical E-stop" if powered

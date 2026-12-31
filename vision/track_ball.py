@@ -9,7 +9,7 @@ import time
 import cv2
 import numpy as np
 
-from vision.calibrate import AMBER, INK, MINT, MUTED, WHITE
+from vision.calibrate import BLACK, MUTED, WHITE
 from vision.calibrate_paddle import overlay
 from vision.calibration import save_json
 from vision.camera import open_camera
@@ -21,23 +21,23 @@ TITLE = "SO-101  |  Read-only ball tracking"
 
 
 def display(frame, pose, ball, row, message):
-    canvas = np.full((660, 960, 3), INK, np.uint8)
+    canvas = np.full((660, 960, 3), BLACK, np.uint8)
     if frame is not None:
         canvas[:540] = overlay(frame, pose, ball)
     center = np.array([850, 430])
-    cv2.circle(canvas, center, 99, INK, -1, cv2.LINE_AA)
-    cv2.circle(canvas, center, 73, MINT, 2, cv2.LINE_AA)
+    cv2.circle(canvas, center, 99, BLACK, -1, cv2.LINE_AA)
+    cv2.circle(canvas, center, 73, WHITE, 2, cv2.LINE_AA)
     cv2.line(canvas, center - [73, 0], center + [73, 0], MUTED, 1)
     cv2.line(canvas, center - [0, 73], center + [0, 73], MUTED, 1)
-    cv2.putText(canvas, "TIP", (838, 350), cv2.FONT_HERSHEY_SIMPLEX, 0.45, MINT, 1, cv2.LINE_AA)
+    cv2.putText(canvas, "TIP", (838, 350), cv2.FONT_HERSHEY_SIMPLEX, 0.45, WHITE, 1, cv2.LINE_AA)
     lines = [(message, WHITE)]
     if ball is None:
         reason = (row["rejection"] or row["status"]).replace("_", " ").upper()
-        lines.append((f"{reason}   |   No position or velocity", AMBER))
+        lines.append((f"{reason}   |   No position or velocity", WHITE))
     else:
         point = center + np.rint(ball.xy_mm * [1, -1]).astype(int)
-        cv2.circle(canvas, point, 20, AMBER, -1, cv2.LINE_AA)
-        cv2.circle(canvas, point, 3, INK, -1, cv2.LINE_AA)
+        cv2.circle(canvas, point, 20, MUTED, -1, cv2.LINE_AA)
+        cv2.circle(canvas, point, 3, BLACK, -1, cv2.LINE_AA)
         vector = np.array([row["vx_m_s"], -row["vy_m_s"]]) * 100
         length = np.linalg.norm(vector)
         if length >= 3:
@@ -46,8 +46,8 @@ def display(frame, pose, ball, row, message):
         velocity = (f"V {row['vx_m_s']:+.3f}, {row['vy_m_s']:+.3f} m/s" if row["status"] == "tracking"
                     else f"Velocity reset: {row['status']}")
         lines.append((f"XY {row['x_mm']:+.1f}, {row['y_mm']:+.1f} mm    {velocity}    "
-                      f"Apparent D {row['diameter_mm']:.1f} mm", MINT))
-    lines.append(("Candidate fit  |  Resting height assumed  |  Arm OFF  |  Q / Esc: finish", AMBER))
+                      f"Apparent D {row['diameter_mm']:.1f} mm", WHITE))
+    lines.append(("Candidate fit  |  Resting height assumed  |  Arm OFF  |  Q / Esc: finish", WHITE))
     for index, (label, color) in enumerate(lines):
         cv2.putText(canvas, label, (16, 572 + 35 * index), cv2.FONT_HERSHEY_SIMPLEX, 0.67, color, 2, cv2.LINE_AA)
     cv2.imshow(TITLE, canvas)

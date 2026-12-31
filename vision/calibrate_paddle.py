@@ -8,7 +8,7 @@ import time
 import cv2
 import numpy as np
 
-from vision.calibrate import AMBER, HOLD, INK, MINT, MUTED, WHITE
+from vision.calibrate import BLACK, HOLD, MUTED, WHITE
 from vision.calibration import save_json
 from vision.camera import open_camera
 from vision.extrinsics import (
@@ -171,32 +171,32 @@ def overlay(frame, pose, observation):
     image = frame.copy()
 
     def caption(label, position, color):
-        for stroke, width in [(INK, 6), (color, 2)]:
+        for stroke, width in [(BLACK, 6), (color, 2)]:
             cv2.putText(image, label, position, cv2.FONT_HERSHEY_SIMPLEX, 0.85, stroke, width, cv2.LINE_AA)
 
     if pose is not None:
         angles = np.linspace(0, 2 * np.pi, 120)
         ring = np.column_stack((0.073 * np.cos(angles), 0.073 * np.sin(angles), np.full(len(angles), FACE)))
-        cv2.polylines(image, [np.rint(pose.project(ring)).astype(np.int32)], True, MINT, 2, cv2.LINE_AA)
+        cv2.polylines(image, [np.rint(pose.project(ring)).astype(np.int32)], True, WHITE, 2, cv2.LINE_AA)
         axes = pose.project([[0, 0, FACE], [0.057, 0, FACE], [0, 0.057, FACE], [0, 0, BALL_Z]])
         origin, *ends = np.rint(axes).astype(int)
-        for end, label, color in zip(ends, ["+X", "+Y", "+Z"], [AMBER, MINT, WHITE]):
-            for stroke, width in [(INK, 7), (color, 3)]:
+        for end, label, color in zip(ends, ["+X", "+Y", "+Z"], [WHITE, WHITE, WHITE]):
+            for stroke, width in [(BLACK, 7), (color, 3)]:
                 cv2.arrowedLine(image, origin, end, stroke, width, cv2.LINE_AA, tipLength=0.12)
             caption(label, end + ([12, 10] if label == "+Y" else [8, -6]), color)
     if isinstance(observation, Seat):
         for marker, quad in zip(observation.ids, observation.pixels.reshape(-1, 4, 2)):
-            cv2.polylines(image, [np.rint(quad).astype(np.int32)], True, AMBER, 3, cv2.LINE_AA)
-            caption(str(marker), np.rint(quad.mean(axis=0)).astype(int) - [18, -8], AMBER)
+            cv2.polylines(image, [np.rint(quad).astype(np.int32)], True, WHITE, 3, cv2.LINE_AA)
+            caption(str(marker), np.rint(quad.mean(axis=0)).astype(int) - [18, -8], WHITE)
     elif isinstance(observation, Ball):
-        cv2.drawContours(image, [observation.contour], -1, AMBER, 3, cv2.LINE_AA)
+        cv2.drawContours(image, [observation.contour], -1, WHITE, 3, cv2.LINE_AA)
         center = pose.project([np.r_[observation.xy_mm / 1000, BALL_Z]])[0]
         cv2.drawMarker(image, tuple(np.rint(center).astype(int)), WHITE, cv2.MARKER_CROSS, 30, 3)
     return cv2.resize(image, (960, 540), interpolation=cv2.INTER_AREA)
 
 
 def dashboard(frame, session, observation, message, preview=False, samples=None):
-    canvas = np.full((734, 1000, 3), INK, np.uint8)
+    canvas = np.full((734, 1000, 3), BLACK, np.uint8)
 
     def text(left, bottom, label, color=WHITE, scale=0.58):
         cv2.putText(canvas, label, (left, bottom), cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
@@ -205,41 +205,41 @@ def dashboard(frame, session, observation, message, preview=False, samples=None)
     if isinstance(observation, Seat):
         pose = observation.pose
     canvas[53:593, 20:980] = overlay(frame, pose, observation)
-    text(20, 33, f"SO-101   /   PADDLE-1      CAM {session.settings['camera']}     1920 x 1080", MINT)
+    text(20, 33, f"SO-101   /   PADDLE-1      CAM {session.settings['camera']}     1920 x 1080", WHITE)
     if preview:
-        text(750, 33, f"SAVED   {len(samples.positions)} / {MAX_SAMPLES}" if samples else "FREE PREVIEW", MINT)
+        text(750, 33, f"SAVED   {len(samples.positions)} / {MAX_SAMPLES}" if samples else "FREE PREVIEW", WHITE)
         across, along, above = pose.center * 1000
         text(20, 626, f"Camera XYZ (mm):  {across:+.1f}   {along:+.1f}   {above:+.1f}     |     {len(session.seats)} target placements")
-        text(20, 666, message, MINT if observation is not None else AMBER)
+        text(20, 666, message, WHITE)
         mode = "Auto-save: pause at new spots   D: diagnostic" if samples else "Read only"
         text(20, 710, f"{mode}   /   Not an accuracy test         Q / ESC   Exit", MUTED)
         center = np.array([875, 475])
-        cv2.circle(canvas, center, 92, INK, -1, cv2.LINE_AA)
-        cv2.circle(canvas, center, 73, MINT, 2, cv2.LINE_AA)
+        cv2.circle(canvas, center, 92, BLACK, -1, cv2.LINE_AA)
+        cv2.circle(canvas, center, 73, WHITE, 2, cv2.LINE_AA)
         cv2.line(canvas, center - [73, 0], center + [73, 0], MUTED, 1)
         cv2.line(canvas, center - [0, 73], center + [0, 73], MUTED, 1)
-        text(864, 400, "TIP", MINT, 0.42)
+        text(864, 400, "TIP", WHITE, 0.42)
         if observation is not None:
             pixel = center + np.rint(observation.xy_mm * [1, -1]).astype(int)
-            cv2.circle(canvas, pixel, 20, AMBER, -1, cv2.LINE_AA)
-            cv2.circle(canvas, pixel, 3, INK, -1, cv2.LINE_AA)
+            cv2.circle(canvas, pixel, 20, WHITE, -1, cv2.LINE_AA)
+            cv2.circle(canvas, pixel, 3, BLACK, -1, cv2.LINE_AA)
         return canvas
     if session.done:
         checks = session.report()["validation"]
-        text(750, 33, "PASSED" if checks["passed"] else "FAILED", MINT if checks["passed"] else AMBER)
+        text(750, 33, "PASSED" if checks["passed"] else "FAILED", WHITE)
         stats = [f"{key}: {checks[key][0]:.2f} / {checks[key][1]:.2f}" for key in ("bias_mm", "std_mm", "worst_abs_mm")]
         text(20, 626, "X / Y      " + "      ".join(stats))
     elif session.collecting_target:
-        text(750, 33, f"TARGET   {len(session.seats) + 1} / {SEATS}", MINT)
+        text(750, 33, f"TARGET   {len(session.seats) + 1} / {SEATS}", WHITE)
         text(20, 626, "Align +Y to tip and cross to blade center. Check side ticks and overlay.")
         if pose is not None:
-            text(730, 626, f"{len(observation.ids)}/8 IDs   {pose.rms:.2f} px RMS", AMBER if observation.issue else MINT)
+            text(730, 626, f"{len(observation.ids)}/8 IDs   {pose.rms:.2f} px RMS", WHITE)
     else:
         index = len(session.balls)
         across, along = session.targets[index]
-        text(750, 33, f"BALL   {index + 1} / {len(session.targets)}", MINT)
+        text(750, 33, f"BALL   {index + 1} / {len(session.targets)}", WHITE)
         text(20, 626, f"Measure on bare rubber:   X {across:+g} mm    Y {along:+g} mm    ( +Y tip, -Y handle )")
-    text(20, 666, message, AMBER)
+    text(20, 666, message, WHITE)
     text(20, 710, "SPACE   Queue one shot      C   Cancel      D   Diagnostic      U   Undo      Q / ESC   Exit", MUTED)
     return canvas
 
