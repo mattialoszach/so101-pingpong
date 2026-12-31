@@ -6,10 +6,9 @@ An SO-101 arm with a taped ping-pong paddle and a wrist camera, learning to keep
 a ball on the paddle. Above: the real wrist camera (left, previous mount) and its
 MuJoCo counterpart (right).
 
-**Status, December 31, 2026:** slow balls balance on the real arm, using two wrist
-joints. The longest stretch without losing the ball was 19 s with a learned policy and
-8 s with the classic controller. Faster balls and the front of the paddle are still
-hard: quick wrist motion makes the paddle shake at about 3 Hz. **[Read the current plan](docs/plan.md).**
+**Status, January 1, 2027:** slow balls balance on the real arm, using two wrist
+joints. The longest stretch without losing the ball was 276 s with a learned policy
+(`rl-fast`) and 12 s with the classic controller. Faster balls still often roll off. **[Read the current plan](docs/plan.md).**
 
 ## Setup
 
@@ -63,7 +62,7 @@ Read the [hardware guide](docs/hardware.md) first. The scripts below **power the
 | `launch/servo-test.sh` | Small steps on each joint |
 | `launch/motion-test.sh` | Slow sine motion on each joint |
 | `launch/wiggle.sh` | No ball: level the arm, wiggle the wrist, measure the camera delay |
-| `launch/wrist-balance.sh` | Two-wrist balancing, 2 s with the classic controller by default. `--controller rl-filter` or `rl-history` picks a learned one, `--seconds 0` runs until **Q** |
+| `launch/wrist-balance.sh` | Two-wrist balancing, 2 s with the classic controller by default. `--controller` picks a learned one: `rl-filter`, `rl-history`, `rl-smooth`, or `rl-fast` (wider, faster wrist motion). `--seconds 0` runs until **Q** |
 | `launch/balance.sh` | Earlier five-joint balancing. **Do not run**: its policy was trained for the previous mount. |
 
 ## Where things are

@@ -149,8 +149,32 @@ the classic controller. A covered or lost ball now pauses the run instead of end
 
 - The classic controller shakes the wrist flex at about 3 Hz, mostly with the ball near the front. Fast flex
   motion shifts the measured ball along the handle by about 12 mm per 100 rad/s², about 30 mm near the front:
-  the paddle probably flexes on its neck. The simulation lacks this.
+  the paddle probably flexes on its neck.
 - Balls faster than about 0.1 m/s often roll off. The wrist goals then sit at their ±0.1 rad limit.
+
+`configs/balance-neck.json` adds the flexing neck, 43 ms camera delay and rolls up to 0.25 m/s to the
+simulation. Kept 5 s after a roll started within 45 mm of the centre in any direction (240 runs each,
+about ±6 points; the classic rows 160 runs):
+
+| Controller | 10 cm/s | 15 cm/s | 20 cm/s | Wrist shake above 2.4 Hz |
+|---|---|---|---|---|
+| `rl-filter` (used December 31) | 76% | 41% | 8% | 0.15° |
+| `rl-smooth` (new, ±0.10 rad) | 77% | 44% | 9% | 0.08° |
+| `rl-fast` (new, ±0.16 rad, twice the speed) | 84% | 55% | 15% | 0.09° |
+| `wrist`, gains of December 31 | 76% | 41% | 9% | 0.18° |
+| `wrist`, retuned (`configs/wrist-gains-neck.json`, now the default) | 78% | 44% | 10% | 0.10° |
+
+900 more training rounds changed nothing, so the limit is wrist range, speed and delay rather than
+training.
+
+Runs on the arm, January 1, with hand-placed and mostly slow balls. The runs differ in length, so this is
+not a fair ranking:
+
+| Controller | Balancing time | Longest stretch | Median distance from centre |
+|---|---|---|---|
+| `wrist`, retuned | 34 s | 12.4 s | 20 mm |
+| `rl-smooth` | 42 s | 10.8 s | 11 mm |
+| `rl-fast` (still running when read) | 569 s | 276 s | 7 mm |
 
 - [ ] Short runs first, then 10 s, then 60 s in 3 of 5. Add `--seconds 10` for longer runs:
 
