@@ -1,8 +1,11 @@
 # Simulation and measurements
 
+> The profiles below describe earlier mounts. The paddle was remounted and is now
+> lighter (reported 90–100 g instead of 112 g). See the [plan](plan.md#1-mount-and-calibration-in-progress).
+
 ## Taped paddle
 
-This is the **Phase 1** grip used for training. The [new physical grip](phase2.md#physical-setup)
+This is the **Phase 1** grip used for training. The [new physical grip](history/phase2.md#physical-setup)
 rotates the paddle relative to the jaws and uses a reported 69 mm contact mark.
 Do not treat the diagram or the 66 mm profile below as the current hardware pose.
 
@@ -60,7 +63,7 @@ is in pixels. The model camera is pinhole. Only `sim.wrist` renders an overscann
 sensor grid using the five lens coefficients once. Extreme corners where the
 inverse fails the 0.05 px round-trip check are black (about 4.8% of pixels).
 No OpenCV or graphics context is used by headless evaluation. See the
-[comparison and limitations](phase2.md#real-vs-simulated-wrist-views).
+[comparison and limitations](history/phase2.md#real-vs-simulated-wrist-views).
 
 ## Control loop
 

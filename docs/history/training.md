@@ -1,5 +1,7 @@
 # Training and evaluation
 
+> Earlier work, kept for reference. See the [current plan](../plan.md).
+
 Run commands from the repository root after `uv sync --locked`. Local runs use the
 host CPU. Modal commands use a separately installed, authenticated Modal CLI and
 consume credits. No cloud account is needed to evaluate the bundled weights locally.

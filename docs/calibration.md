@@ -138,9 +138,11 @@ it rejects other joint shifts over 4 ticks and compares displacements of
 12–120 ticks only. These are data quality screens, not travel instructions.
 The provisional sign depends on the operator's direction label. It does not
 establish zeros, safe limits, servo response or clearance. No physical signs
-have been confirmed yet. There is no motor writer or automatic homing routine.
+have been confirmed yet. These checks cannot write to motors or automatically
+home the arm. The separate [wrist test](hardware.md#supervised-wrist-test) does
+not supply direction or level evidence.
 
-Keep the original reports for the [offline evidence check](phase3.md#arm-verification-handoff).
+Keep the original reports for the [offline evidence check](hardware.md#arm-verification-handoff).
 No ball is needed to verify the level reference or joint directions.
 
 ## Camera-to-paddle pose
@@ -156,8 +158,8 @@ the placement checks consistency, but cannot reveal a common alignment error.
 
 ### Preview an existing fit
 
-Use only a session captured **after the last remount**. Session `20261222-125323`
-is the retaped candidate; `20261222-014730` predates the retape. Remove the paper, close any old camera
+Use only a session captured **after the last remount**. All
+sessions up to `20261223-140228` predate the December 31 remount. Remove the paper, close any old camera
 window with **Q**, and replace `SESSION` with the new folder name:
 
 ```sh
@@ -172,9 +174,9 @@ resting on the blade has the assumed center height. This checks gross errors,
 not absolute accuracy. The displayed diameter comes from the measured outline
 and estimated distance, not a second distance measurement. **Q** exits without
 changing the session. To opt in to saving arbitrary steady placements to a
-separate folder, see [wrist comparison](phase2.md#real-vs-simulated-wrist-views).
+separate folder, see [wrist comparison](history/phase2.md#real-vs-simulated-wrist-views).
 For timestamped XY, velocity and dropout logs on the unchanged retaped mount,
-use [read-only tracking](phase2.md#read-only-tracking) instead of preview.
+use [read-only tracking](history/phase2.md#read-only-tracking) instead of preview.
 
 ### Print and align
 
@@ -184,8 +186,8 @@ use [read-only tracking](phase2.md#read-only-tracking) instead of preview.
    including the straight edge toward the handle. Avoid curled edges or glare.
 2. Measure the **total** rubber-to-ink height in mm, including backing and any
    adhesive under the target. Keep it uniform. Do not include blade thickness.
-3. Set the cross on the handle centerline 178 mm from the butt (73 mm back
-   from the tip on this paddle). Use small tabs of removable tape at the edges
+3. Set the cross on the handle centerline, 73 mm back from the tip. Measure from
+   the tip: the older 178 mm from the butt assumes the original handle length. Use small tabs of removable tape at the edges
    if needed to keep the paper flat, clear of the markers. The +Y arrow
    points away from the handle to the tip; +X is right looking from handle to
    tip with the black face up. Check side ticks against the edges. The 146 mm

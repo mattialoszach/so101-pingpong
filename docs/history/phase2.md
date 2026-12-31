@@ -1,6 +1,8 @@
 # Phase 2 handoff — December 22, 2026
 
-**Retaped grip: three-placement repeatability passed.** The [candidate profile](../configs/wrist-retaped.json)
+> Earlier work, kept for reference. See the [current plan](../plan.md).
+
+**Retaped grip: three-placement repeatability passed.** The [candidate profile](../../configs/wrist-retaped.json)
 uses session `20261222-125323` and the same reported 69 mm grip measurement.
 The [16 resting-ball pairs](#record-balls-on-the-retaped-mount) show a median
 5.93% larger rendered diameter. The [hand-assisted replay](#hand-assisted-replay)
@@ -9,12 +11,12 @@ Keep the arm supported, level and powered off. Do not mix in pre-retape session 
 
 | Item | Status |
 |---|---|
-| Lens and distortion | [Selected JSON](../configs/vision/innomaker-1920x1080.json), 0.281 px fit, 0.299 px on the earlier session. [Procedure and verification](calibration.md). |
-| Extrinsics | Retaped [PADDLE-1](../output/pdf/so101-paddle-1-a4.pdf): three placements with 8 IDs each, assumed 0.10 mm paper. Camera center `[+1.8, −215.1, +60.6]` mm in blade axes. |
+| Lens and distortion | [Selected JSON](../../configs/vision/innomaker-1920x1080.json), 0.281 px fit, 0.299 px on the earlier session. [Procedure and verification](../calibration.md). |
+| Extrinsics | Retaped [PADDLE-1](../../output/pdf/so101-paddle-1-a4.pdf): three placements with 8 IDs each, assumed 0.10 mm paper. Camera center `[+1.8, −215.1, +60.6]` mm in blade axes. |
 | Perception | 16 static pairs audited; 141 simulated motion frames checked; stationary and hand-assisted roll logs plus a 148-frame replay. No independently measured real coordinates or latency yet. |
 | Physical grip | Taped to the fixed right jaw only, moving left jaw fully open. Simulated level pose; not a robot command. |
 | MuJoCo | [Rendered camera feedback](#neural-estimator-and-camera-feedback) with the retaped profile, lens warp and frozen actor. The state-only benchmark is unchanged. |
-| Controller | Keep `weights/taped-recovery-100.pt` frozen. [Five encoder calibrations verified](calibration.md#read-only-arm-check); no verified level reference, servo response measurement or robot deployment. |
+| Controller | Keep `weights/taped-recovery-100.pt` frozen. [Five encoder calibrations verified](../calibration.md#read-only-arm-check); no verified level reference, servo response measurement or robot deployment. |
 
 ## Resume on the current mount
 
@@ -33,7 +35,7 @@ uv run --locked --extra vision python -m vision.calibrate_paddle --solve outputs
 Expect `candidate`, three placements and 2.46 px pooled RMS. Replace `--solve`
 with `--preview` for the live, read-only XY overlay. Both commands require the
 original session including its PNGs. On a fresh clone without those files,
-[render the committed profile offline](../README.md#phase-2--wrist-camera-and-perception)
+[render the committed profile offline](#retaped-candidate)
 instead. Do not use gallery JPEGs as calibration input.
 
 ### Neural estimator and camera feedback
@@ -109,7 +111,7 @@ hand-assisted replay accepted 38 frames with 33 velocity samples. At frame
 140, the neural center was 75.99 mm from center versus 73.14 for geometry;
 the additional range check rejected it and reacquired at 141. Neither estimate
 is a label. For actual error use `vision.check_estimator --measured FOLDER`
-on a completed [independent check](calibration.md#optional-independent-accuracy-check)
+on a completed [independent check](../calibration.md#optional-independent-accuracy-check)
 made on a copy of the same fit, not the freely placed stills.
 
 ### Read-only tracking
@@ -117,7 +119,7 @@ made on a copy of the same fit, not the freely placed stills.
 `vision.track_ball` reads the committed retaped transform and lens directly.
 It does not need the capture Mac's `outputs/`, refit anything, load the policy
 or connect to the arm. **Only use it on the unchanged mount.** After a slip or
-remount, stop and [measure a new pose](calibration.md#camera-to-paddle-pose);
+remount, stop and [measure a new pose](../calibration.md#camera-to-paddle-pose);
 the tracker does not automatically adopt a new session.
 
 Support and level the **powered-off** arm. Remove PADDLE-1, keep the native
@@ -178,7 +180,7 @@ when available and remeasures processing. `processing_ms` covers detection and f
 not capture, display or disk writes. Intervals include loop stalls; gaps are
 not counts of lost USB frames. Neither number measures frame age or end-to-end
 latency. XY is logged in mm; the filter uses metres and seconds. At 30 Hz it
-matches [FdVel](simulation.md#control-loop); off cadence it uses actual `dt`
+matches [FdVel](../simulation.md#control-loop); off cadence it uses actual `dt`
 and `alpha = 1 - 0.5 ** (30 * dt)`. Missing, ambiguous and failed reads leave
 XY and velocity blank and clear history. First detections, reacquisition,
 nonpositive intervals and gaps over 50 ms initialize velocity to zero. Only
@@ -270,7 +272,7 @@ shallow: check longitudinal error separately. Lighting was darker on the right.
 
 - The paddle is approximately 147 × 146 × 9.5 mm, 112 g, with a 105 × 34 × 20 mm
   handle and balance point 140 mm from its butt. The modeled center is 178 mm
-  from the butt. See [Phase 1 measurements](simulation.md#taped-paddle).
+  from the butt. See [Phase 1 measurements](../simulation.md#taped-paddle).
 - The handle was seated against the inner end of the gripper. The user measured
   **69 mm from the butt to the upper contact of the fixed jaw**. Confirm this is
   the same jaw-tip datum as Phase 1 before treating the derived distances as exact.
@@ -491,12 +493,12 @@ native detector as calibration. These timings exclude capture, display and I/O.
 1. **Use the saved replay for diagnostics.** Check the
    [diameter hypotheses](#diameter-investigation)
    before relying on metric estimates. Recalibrate if the mount changes.
-2. **Validate coordinates independently.** Use the [simulation axes](simulation.md#custom-profile-conventions):
+2. **Validate coordinates independently.** Use the [simulation axes](../simulation.md#custom-profile-conventions):
    blade mid-plane center, X across, +Y toward tip, +Z out of the black face.
    In meters, the face is at `z=0.00475`; a resting ball center is at `z=0.02475`.
    The saved transform is `p_camera_m = R @ p_blade_m + t_m` in OpenCV axes
    (right, down, forward). A live overlay is a visual check only. For a metric
-   accuracy claim, use [independently measured ball placements](calibration.md#optional-independent-accuracy-check).
+   accuracy claim, use [independently measured ball placements](../calibration.md#optional-independent-accuracy-check).
    Report bias, spread and worst error by axis. Initial goals: under 3 mm across
    and 5 mm along the blade; these are goals, not achieved results.
 3. **Keep the simulation provisional.** Review the raw captures, independent

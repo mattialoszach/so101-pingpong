@@ -1,5 +1,7 @@
 # Phase 1 experiment record
 
+> Earlier work, kept for reference. See the [current plan](../plan.md).
+
 ## Run history
 
 1. Check the released controller in the reference simulation, then evaluate it on
@@ -133,7 +135,7 @@ physical grip and preliminary transfer check. The following is the original Phas
 Keep the controller frozen while validating perception. Calibrate the InnoMaker
 intrinsics and distortion, check CAD-derived extrinsics against real images, and
 validate estimated blade-plane positions against known points. Keep the same metre
-units, axes, reset behavior and EMA filter as [the simulation](simulation.md#control-loop).
+units, axes, reset behavior and EMA filter as [the simulation](../simulation.md#control-loop).
 Test the complete pipeline in simulation before hardware use. Measure actual mount
 pitch, servo response and end-to-end latency rather than treating the stress-test
 angles or reference parameters as measurements. No real-world success rate follows
