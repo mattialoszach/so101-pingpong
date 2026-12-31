@@ -174,7 +174,9 @@ not a fair ranking:
 |---|---|---|---|
 | `wrist`, retuned | 34 s | 12.4 s | 20 mm |
 | `rl-smooth` | 42 s | 10.8 s | 11 mm |
-| `rl-fast` (still running when read) | 569 s | 276 s | 7 mm |
+| `rl-fast` | 640 s | 347 s | 7 mm |
+
+In the `rl-fast` run the warmest motor rose from 36 to 50 °C in about 11 minutes. The run stops at 55 °C.
 
 - [ ] Short runs first, then 10 s, then 60 s in 3 of 5. Add `--seconds 10` for longer runs:
 

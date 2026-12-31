@@ -7,7 +7,7 @@ a ball on the paddle. Above: the real wrist camera (left, previous mount) and it
 MuJoCo counterpart (right).
 
 **Status, January 1, 2027:** slow balls balance on the real arm, using two wrist
-joints. The longest stretch without losing the ball was 276 s with a learned policy
+joints. The longest stretch without losing the ball was 347 s with a learned policy
 (`rl-fast`) and 12 s with the classic controller. Faster balls still often roll off. **[Read the current plan](docs/plan.md).**
 
 ## Setup
