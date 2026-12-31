@@ -1,4 +1,4 @@
-"""Compare a saved five-joint observation with the retaped model, entirely offline."""
+"""Compare a saved five-joint observation with the mount model, entirely offline."""
 import argparse
 from copy import deepcopy
 import json
@@ -9,7 +9,7 @@ import numpy as np
 
 from hardware.calibration import ARM_JOINTS, DEFAULT_FILE, load_arm_calibration
 from hardware.check_arm import checked_ticks
-from sim.model import CONTROL_HZ, JOINTS, ROOT, build_model, load_profile, set_gripper_home
+from sim.model import WRIST, CONTROL_HZ, JOINTS, ROOT, build_model, load_profile, set_gripper_home
 
 
 def inferred_pose(report, arm):
@@ -50,7 +50,7 @@ def return_screen(recording, arm, current):
     if recording.get("kind") != "level_candidate":
         raise ValueError("Expected the measured level recording")
     home = checked_ticks(recording, arm)
-    profile = leveled_proxy(load_profile(ROOT / "configs/wrist-retaped.json"), inferred_pose(recording, arm))
+    profile = leveled_proxy(load_profile(WRIST), inferred_pose(recording, arm))
     model = build_model(profile)
     data = mujoco.MjData(model)
     set_gripper_home(model, data, profile)
@@ -95,7 +95,7 @@ def gravity_loads(profile):
 
 def compare_reach(report, arm):
     """Compare level-paddle models only. Never derive a motor goal from this estimate."""
-    profile = load_profile(ROOT / "configs/wrist-retaped.json")
+    profile = load_profile(WRIST)
     proxy = leveled_proxy(profile, inferred_pose(report, arm))
     reach, loads = static_pose(proxy)
     nominal, reference_loads = static_pose(profile)
@@ -113,7 +113,7 @@ def compare(profile, proxy, episodes):
     network = ActorCritic()
     network.load_state_dict(checkpoint["model"])
     actor = network.eval().actor
-    for name, config in (("Retaped home", profile), ("Hypothetical leveled proxy", proxy)):
+    for name, config in (("Profile home", profile), ("Hypothetical leveled proxy", proxy)):
         env = BalanceEnv(config)
         try:
             env.max_steps = 10 * CONTROL_HZ
@@ -134,7 +134,7 @@ def main():
     try:
         report = json.loads(args.report.read_text())
         angles = inferred_pose(report, load_arm_calibration(args.file))
-        profile = load_profile(ROOT / "configs/wrist-retaped.json")
+        profile = load_profile(WRIST)
         slopes, total = blade_tilt(profile, angles)
         print("Offline midpoint hypothesis only. Not measured angles or motion targets.")
         print(f"Model: across {slopes[0]:+.2f}°, along {slopes[1]:+.2f}°, total tilt {total:.2f}°")
@@ -143,7 +143,7 @@ def main():
             print(f"Model minus measured: across {residual[0]:+.2f}°, along {residual[1]:+.2f}°")
         proxy = leveled_proxy(profile, angles)
         print("Simulated gravity loads without ball (N·m), not motor limits:")
-        print("Joint            Retaped home   Leveled proxy")
+        print("Joint            Profile home   Leveled proxy")
         for joint, nominal, inferred in zip(JOINTS, gravity_loads(profile), gravity_loads(proxy), strict=True):
             print(f"{joint:16} {nominal:12.3f} {inferred:15.3f}")
         if args.episodes:

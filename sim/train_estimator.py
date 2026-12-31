@@ -13,7 +13,7 @@ from sim.model import CONTROL_HZ, ROOT, load_profile
 from sim.ppo import ActorCritic
 from vision.estimator import HISTORY, POSITION_SCALE, VELOCITY_SCALE, features, network, specification
 from vision.extrinsics import BALL_Z, RADIUS
-from vision.tracking import HZ, PROFILE, retaped_pose
+from vision.tracking import HZ, PROFILE, wrist_pose
 
 
 POLICY = ROOT / "weights/taped-recovery-100.pt"
@@ -73,7 +73,7 @@ def collect(actor, count, seed):
                     break
     finally:
         env.close()
-    pose = retaped_pose()
+    pose = wrist_pose()
     rays = np.einsum("ij,nj->ni", pose.rotation, centers) + pose.translation
     if not np.isfinite(rays).all() or np.any(rays[:, 2] <= RADIUS):
         raise ValueError("Invalid simulated camera rays")
@@ -143,7 +143,7 @@ def main():
     parser.add_argument("--frames", type=int, default=80000)
     parser.add_argument("--epochs", type=int, default=40)
     parser.add_argument("--seed", type=int, default=765432)
-    parser.add_argument("--output", type=Path, default=Path("outputs/retaped-estimator.pt"))
+    parser.add_argument("--output", type=Path, default=Path("outputs/estimator.pt"))
     args = parser.parse_args()
     if args.output.exists() or args.frames < 1 or args.epochs < 1 or args.seed < 0:
         parser.error("Use a new output path, positive frames and epochs and a nonnegative seed")

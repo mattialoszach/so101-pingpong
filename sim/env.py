@@ -69,7 +69,7 @@ class BalanceEnv(gym.Env):
         self.dof_friction = model.dof_frictionloss[self.dofs].copy()
         self.dof_solref = model.dof_solref[self.dofs].copy()
         self.dof_solimp = model.dof_solimp[self.dofs].copy()
-        # Optional measured-hardware realism (configs/real-retaped.json). Absent keys keep
+        # Optional measured-hardware realism (configs/real-20261231.json). Absent keys keep
         # the original behaviour: stiff servos, fresh ball observations, exact joint state.
         self.sts = self.profile.get("sts_servo")
         self.sensing = self.profile.get("sensing", {})

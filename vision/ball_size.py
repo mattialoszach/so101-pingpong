@@ -8,7 +8,7 @@ import numpy as np
 
 from vision.calibrate_paddle import Session
 from vision.extrinsics import BALL_Z, FACE, RADIUS, SIZE, detect_ball, silhouette_cone
-from vision.tracking import PROFILE, SESSION, retaped_pose
+from vision.tracking import PROFILE, SESSION, wrist_pose
 
 
 def diameter(pixels):
@@ -80,7 +80,7 @@ def inspect_pair(frame, pair, pose, seats):
 
 def audit(comparison, frames, session):
     report = json.loads(comparison.read_text())
-    pose = retaped_pose()
+    pose = wrist_pose()
     if report["session"] != SESSION or report["profile"] != PROFILE.name or not report["balls"]:
         raise ValueError("Expected matched balls from the retaped comparison")
     saved = Session.load(session)

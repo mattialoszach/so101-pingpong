@@ -10,12 +10,12 @@ from sim.env import BalanceEnv, FdVel
 from sim.model import CONTROL_HZ, load_profile
 from sim.wrist import distortion_map, render, scene
 from vision.extrinsics import BALL_Z
-from vision.tracking import HZ, PROFILE, Tracker, retaped_pose
+from vision.tracking import HZ, PROFILE, Tracker, wrist_pose
 
 
 def compare(env, renderer, data, mapping, seed, model=None):
     observation, _ = env.reset(seed=seed)
-    tracker = Tracker(retaped_pose(), model)
+    tracker = Tracker(wrist_pose(), model)
     truth = FdVel()
     reference = FdVel()
     for tick in range(CONTROL_HZ * 2):

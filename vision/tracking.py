@@ -1,4 +1,4 @@
-"""Read-only resting-ball estimates in the retaped blade frame."""
+"""Read-only resting-ball estimates in the calibrated blade frame."""
 from collections import Counter
 import json
 
@@ -7,13 +7,13 @@ import numpy as np
 from vision.extrinsics import BALL_Z, FACE, LENS, RADIUS, SIZE, Pose, inspect_ball
 
 
-PROFILE = LENS.parents[1] / "wrist-retaped.json"
-SESSION = "20261223-140228"
+PROFILE = LENS.parents[1] / "mount-20261231.json"
+SESSION = "20261231-192400"
 HZ = 30
 MAX_DT = 1.5 / HZ
 
 
-def retaped_pose():
+def wrist_pose():
     profile = json.loads(PROFILE.read_text())
     camera = profile["wrist_camera"]
     measured = profile["measurements"]
@@ -21,12 +21,12 @@ def retaped_pose():
             or camera["status"] not in ("candidate", "validated")
             or measured["blade_thickness_mm"] != 2000 * FACE
             or measured["ball_diameter_mm"] != 2000 * RADIUS):
-        raise ValueError("Expected the retaped wrist profile, selected lens and resting plane")
+        raise ValueError("Expected the selected mount profile, selected lens and resting plane")
     pose = Pose(np.array(camera["R"]), np.array(camera["t_m"]), camera["rms_px"], None)
     if (not np.allclose(pose.rotation.T @ pose.rotation, np.eye(3))
             or not np.isclose(np.linalg.det(pose.rotation), 1)
             or not np.isfinite(pose.center).all() or pose.center[2] <= BALL_Z or pose.center[1] >= 0):
-        raise ValueError("Invalid retaped wrist transform")
+        raise ValueError("Invalid wrist transform")
     return pose
 
 

@@ -9,11 +9,11 @@ import numpy as np
 from vision.calibrate_paddle import Session
 from vision.estimator import CHECKPOINT, load_estimator
 from vision.extrinsics import validation
-from vision.tracking import Tracker, retaped_pose
+from vision.tracking import Tracker, wrist_pose
 
 
 def check(paths, model, targets=None):
-    pose = retaped_pose()
+    pose = wrist_pose()
     predictions, geometric = [], []
     for path in paths:
         frame = cv2.imread(str(path))
@@ -46,10 +46,10 @@ def main():
     targets = None
     if args.measured:
         session = Session.load(args.measured)
-        pose = retaped_pose()
+        pose = wrist_pose()
         if (not session.done or not np.allclose(session.pose.rotation, pose.rotation)
                 or not np.allclose(session.pose.translation, pose.translation)):
-            parser.error("Expected a completed measurement session on the unchanged retaped fit")
+            parser.error("Expected a completed measurement session on the unchanged current fit")
         targets = session.targets
         paths = [session.path(index + 1) for index in range(len(session.seats), session.count)]
     else:

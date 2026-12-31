@@ -1,6 +1,7 @@
-"""Three-frame ball estimator for the retaped camera, independent of the controller."""
+"""Three-frame ball estimator for the calibrated wrist camera, independent of the controller."""
 from collections import deque
 from hashlib import sha256
+import json
 
 import numpy as np
 import torch
@@ -10,14 +11,19 @@ from vision.extrinsics import LENS
 from vision.tracking import HZ, PROFILE
 
 
-CHECKPOINT = PROFILE.parents[1] / "weights/retaped-estimator.pt"
+CHECKPOINT = PROFILE.parents[1] / "weights/mount-20261231-estimator.pt"
 POSITION_SCALE = 0.073
 VELOCITY_SCALE = 0.5
 HISTORY = 3
 
 
 def specification():
-    return dict(version=1, hz=HZ, history=HISTORY, profile=sha256(PROFILE.read_bytes()).hexdigest(),
+    """Only what changes the ball's appearance: camera pose, blade and ball. Weights or servo values may change."""
+    profile = json.loads(PROFILE.read_text())
+    geometry = dict(camera={key: profile["wrist_camera"][key] for key in ("session", "R", "t_m")},
+                    measured={key: profile["measurements"][key] for key in ("blade_thickness_mm", "ball_diameter_mm")})
+    return dict(version=2, hz=HZ, history=HISTORY,
+                geometry=sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest(),
                 lens=sha256(LENS.read_bytes()).hexdigest())
 
 

@@ -19,6 +19,7 @@ FACE = 0.00475
 RADIUS = 0.020
 BALL_Z = FACE + RADIUS
 SEATS = 3
+THIN = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
 GOALS_MM = np.array([3., 5.])
 AXES = np.array([[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]])
 
@@ -167,6 +168,8 @@ def inspect_ball(frame, pose):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (3, 45, 70), (33, 255, 255))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    # The rubber's thin orange sponge edge has the ball's color and joins it near the handle.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, THIN)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     balls = []
     rejected = []

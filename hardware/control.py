@@ -12,7 +12,7 @@ from sim.eval_camera import camera_observation
 from sim.model import CONTROL_HZ, JOINTS, ROOT
 from sim.train_estimator import POLICY, frozen_actor
 from vision.estimator import CHECKPOINT, HISTORY, POSITION_SCALE, load_estimator
-from vision.tracking import HZ, MAX_DT, Tracker, retaped_pose
+from vision.tracking import HZ, MAX_DT, Tracker, wrist_pose
 
 
 PERIOD = 1 / CONTROL_HZ
@@ -155,7 +155,7 @@ class Controller:
         self.simulated = simulated
         self.powered = powered
         self.encoder_grid = encoder_grid
-        self.tracker = Tracker(retaped_pose(), estimator)
+        self.tracker = Tracker(wrist_pose(), estimator)
         self.history = np.zeros((3, ACTION_DIM))
         self.previous = self.previous_time = self.speed = None
         self.target = self.hold = None

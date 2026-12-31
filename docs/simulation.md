@@ -1,7 +1,8 @@
 # Simulation and measurements
 
-> The profiles below describe earlier mounts. The paddle was remounted and is now
-> lighter (reported 90–100 g instead of 112 g). See the [plan](plan.md#1-mount-and-calibration-in-progress).
+> The current profiles are `configs/mount-20261231.json` (paddle and camera) and
+> `configs/real-20261231.json` (the same plus servo response and delays). The profiles
+> described below belong to earlier mounts. See the [plan](plan.md#1-mount-and-calibration-done-except-the-checks-below).
 
 ## Taped paddle
 

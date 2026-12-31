@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from vision.calibration import GOAL, GRID, Session, Target, coverage
+from vision.camera import open_camera
 
 
 TITLE = "SO-101  |  Wrist camera calibration"
@@ -108,14 +109,8 @@ def dashboard(frame, session, view, auto, message, progress, result=None):
 
 def live(session):
     index = session.settings["camera"]
-    camera = cv2.VideoCapture(index)
+    camera = open_camera(index, size=session.size)
     try:
-        if not camera.isOpened():
-            raise ValueError(f"Cannot open camera {index}. Check camera permission and --camera index.")
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, session.size[0])
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, session.size[1])
-        for _ in range(5):
-            camera.grab()
         cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
         steady = SteadyShot()
         auto = False

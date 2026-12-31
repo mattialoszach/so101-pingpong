@@ -9,7 +9,7 @@ MuJoCo counterpart (right).
 **Status, December 31, 2026:** the ball does not balance on the real arm yet. The
 longest of four recorded balancing runs lasted under a second. We are switching from
 a trained five-joint policy to a simpler controller on two wrist joints, and the
-paddle has been remounted. **[Read the current plan](docs/plan.md).**
+paddle has been remounted and calibrated. **[Read the current plan](docs/plan.md).**
 
 ## Setup
 
@@ -36,6 +36,10 @@ See the [full procedure](docs/calibration.md#camera-to-paddle-pose). The
 [lens calibration](docs/calibration.md#lens-calibration-optional) is separate and
 only needed if the lens was touched.
 
+The shutter, gain and color are set automatically from
+[camera-settings.json](configs/vision/camera-settings.json) (needs `brew install libusb`).
+Run `uv run --locked --extra vision python -m vision.camera` to show them, `--apply` or `--reset` to change them.
+
 ## Simulation
 
 No camera or robot needed:
@@ -47,7 +51,7 @@ uv run --locked --extra vision python -m sim.eval_camera --episodes 1  # short c
 
 On other systems, use `python` instead of `mjpython`. In the demo, **Enter** starts
 a new episode, **Space** pauses, **N** pushes the ball and **Q** exits. Both still
-use the earlier five-joint policy and the previous mount.
+use the earlier five-joint policy, on the current mount.
 
 ## Real arm
 
@@ -58,7 +62,7 @@ Read the [hardware guide](docs/hardware.md) first. The scripts below **power the
 | `launch/gain-test.sh` | Hold still at different servo gains |
 | `launch/servo-test.sh` | Small steps on each joint |
 | `launch/motion-test.sh` | Slow sine motion on each joint |
-| `launch/balance.sh` | Earlier five-joint balancing. **Do not run on the new mount**: it uses the old camera pose. |
+| `launch/balance.sh` | Earlier five-joint balancing. **Do not run**: its policy was trained for the previous mount. |
 
 ## Where things are
 
@@ -67,7 +71,7 @@ Read the [hardware guide](docs/hardware.md) first. The scripts below **power the
 | `vision/` | Calibration, ball detection and position estimate |
 | `sim/` | MuJoCo model, training and evaluation |
 | `hardware/` | Motor checks, tests and powered sessions |
-| `configs/` | Paddle, camera and servo profiles (all from earlier mounts) |
+| `configs/` | Paddle, camera and servo profiles. Current: `mount-20261231.json`, `real-20261231.json` |
 | `weights/` | Trained models; check with `shasum -a 256 -c weights/SHA256SUMS` |
 | `outputs/` | Local logs and raw calibration images, not in Git. Keep the calibration sessions. |
 

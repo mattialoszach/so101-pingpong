@@ -1,0 +1,13 @@
+{
+  "camera": "InnoMaker U20CAM-1080p-S1",
+  "measured": "2026-12-31, evening desk lamp, new mount",
+  "note": "10 ms shutter (was 20 ms on automatic) halves motion blur and is one half-wave of 50 Hz light. White balance is fixed so the ball color cannot drift: at 4000 K the ball (hue 8-17) and the bare wood neck (hue 24-30) separate; the picture looks slightly green. Automatic white balance turns the ball salmon and the detector loses it. power_line 1 = 50 Hz. If the picture is too dark, add light before raising exposure. Under clearly different light, check the ball in the live preview.",
+  "settings": {
+    "auto_exposure": 1,
+    "exposure_100us": 100,
+    "auto_white_balance": 0,
+    "white_balance_k": 4000,
+    "gain": 50,
+    "power_line": 1
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "base": "mount-20261231.json",
+  "source": "December 31 mount with the servo response, friction, camera delay and late frames measured on December 23-24. Same arm and motors; not yet measured with this mount.",
+  "randomization": {
+    "max_latency": 2,
+    "ball_noise": 1.0,
+    "ball_mass_scale": [
+      0.85,
+      1.2
+    ],
+    "friction_scale": [
+      0.6,
+      1.4
+    ],
+    "kp_scale": [
+      0.03,
+      1.0
+    ],
+    "kv_scale": [
+      0.3,
+      1.5
+    ],
+    "torque_scale": [
+      0.6,
+      1.0
+    ]
+  },
+  "sts_servo": {
+    "note": "Load rose ~0.27 per mille per tick per unit P (P=16 and P=32 logs); 2.94 Nm stall. Friction: model gravity minus logged holding load (shoulder, elbow), 2-tick wrist sag; pan and roll unmeasured.",
+    "p": 96,
+    "kp_per_p_nm_rad": 0.5175,
+    "kp_scale": [
+      0.6,
+      1.5
+    ],
+    "friction_nm": [
+      0.1,
+      0.3,
+      0.68,
+      0.31,
+      0.1
+    ],
+    "friction_scale": [
+      0.5,
+      1.5
+    ],
+    "torque_limit_nm": 2.058,
+    "torque_scale": [
+      0.85,
+      1.0
+    ]
+  },
+  "sensing": {
+    "note": "vision.check_delay: 97-132 ms request-to-read including the display; ~100 ms camera age. Actions pass through hardware.control.bounded_step; following-error, envelope and infeasible-step stops end the episode.",
+    "ball_delay_ticks": [
+      2,
+      4
+    ],
+    "late_frame_period": [
+      30,
+      45
+    ],
+    "encoder_ticks": true,
+    "deploy_limits": true
+  }
+}

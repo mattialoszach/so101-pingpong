@@ -6,6 +6,7 @@ import time
 import cv2
 import numpy as np
 
+from vision.camera import open_camera
 from vision.extrinsics import SIZE
 
 
@@ -25,13 +26,9 @@ def visible(detector, frame, identifier):
 
 def measure(index, count):
     detector = cv2.aruco.ArucoDetector(DICTIONARY)
-    camera = cv2.VideoCapture(index)
+    camera = open_camera(index)
     delays = []
     try:
-        if not camera.isOpened():
-            raise ValueError("Cannot open the selected camera")
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, SIZE[0])
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, SIZE[1])
         cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
         for identifier in range(count + 1):
             image = marker(identifier)

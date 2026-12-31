@@ -63,7 +63,7 @@ def replay(folder, start):
     saved = json.loads((folder / "session.json").read_text())
     if (saved["save_frames"] is not True or saved["session"] != SESSION or saved["lens"] != LENS.name
             or saved["profile"] != PROFILE.name or tuple(saved["size"]) != SIZE or saved["nominal_hz"] != CONTROL_HZ):
-        raise Stop("Expected a raw retaped wrist recording")
+        raise Stop("Expected a raw wrist recording from the current mount")
     with (folder / "frames.csv").open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     if start > len(rows) or any(int(row["frame"]) != index for index, row in enumerate(rows, 1)):

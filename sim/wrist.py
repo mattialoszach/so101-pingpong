@@ -218,7 +218,7 @@ def read_frame(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", type=Path, default=WRIST, help="wrist profile (default: pre-retape provisional)")
+    parser.add_argument("--profile", type=Path, default=WRIST, help="wrist profile (default: current mount)")
     parser.add_argument("--targets", type=Path, nargs="+", default=[], help="raw PADDLE-1 PNGs")
     parser.add_argument("--balls", type=Path, nargs="+", default=[], help="raw resting ball PNGs from the same mount")
     parser.add_argument("--xy-mm", type=float, nargs=2, default=[0., 0.], help="render a ball at blade X Y in mm")

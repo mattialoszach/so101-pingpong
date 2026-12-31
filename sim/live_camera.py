@@ -124,7 +124,7 @@ def main():
     parser.add_argument("--nudges", type=int, choices=(0, 1, 2), default=2, help="scheduled pushes per episode")
     parser.add_argument("--policy", type=Path, default=POLICY, help="checksummed policy in weights/")
     parser.add_argument("--profile", type=Path, default=PROFILE,
-                        help="physics profile, e.g. configs/real-retaped.json for the measured arm")
+                        help="physics profile, e.g. configs/real-20261231.json for the measured arm")
     parser.add_argument("--camera-delay", type=int, default=0, help="frames of camera age (3 = ~100 ms, as measured)")
     args = parser.parse_args()
     if args.seed is not None and args.seed < 0:

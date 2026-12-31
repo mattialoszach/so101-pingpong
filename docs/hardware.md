@@ -1,9 +1,9 @@
 # Hardware guide
 
-> **December 31, 2026:** the paddle was remounted, so the saved camera pose, the
-> level recording and every "unchanged mount" step below no longer apply. Do not
-> run `launch/balance.sh` until the [mount and calibration step](plan.md#1-mount-and-calibration-in-progress)
-> is done. This guide describes the earlier five-joint controller. The new one
+> **December 31, 2026:** the paddle was remounted and the camera pose measured
+> again. Old level recordings and every "unchanged mount" step below no longer apply.
+> Do not run `launch/balance.sh`: its policy was trained for the previous mount. See
+> the [plan](plan.md#1-mount-and-calibration-done-except-the-checks-below). This guide describes the earlier five-joint controller. The new one
 > will use two wrist joints.
 
 ## Five-joint controller dry run

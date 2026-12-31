@@ -13,7 +13,7 @@ from sim.model import CONTROL_HZ, load_profile
 from sim.train_estimator import frozen_actor
 from sim.wrist import distortion_map, render, scene
 from vision.estimator import CHECKPOINT, VELOCITY_SCALE, load_estimator
-from vision.tracking import HZ, PROFILE, Tracker, retaped_pose
+from vision.tracking import HZ, PROFILE, Tracker, wrist_pose
 
 
 def camera_observation(row, proprioception, radius):
@@ -33,7 +33,7 @@ class CameraPolicy:
     def __init__(self, actor, estimator, radius, delay=0):
         self.actor = actor
         self.radius = radius
-        self.tracker = Tracker(retaped_pose(), estimator)
+        self.tracker = Tracker(wrist_pose(), estimator)
         self.pending = deque([None] * delay)
 
     @torch.inference_mode()

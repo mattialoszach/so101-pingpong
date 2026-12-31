@@ -6,13 +6,13 @@ from queue import Empty, Full, Queue
 from threading import Event, Thread
 import time
 
-import cv2
 import numpy as np
 
 from hardware.calibration import ARM_JOINTS, load_arm_calibration
 from hardware.check_arm import MAX_SPREAD, MIN_MARGIN, checked_ticks, follower_port, read, verify
 from hardware.control import LIMITS, TICK_RAD, Stop
 from hardware.reference import validate
+from vision.camera import open_camera
 from vision.extrinsics import SIZE
 
 
@@ -74,11 +74,7 @@ def reference(path, calibration, serial):
 def capture_frames(index, latest, done):
     camera = None
     try:
-        camera = cv2.VideoCapture(index)
-        if not camera.isOpened():
-            raise Stop("Cannot open requested camera")
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, SIZE[0])
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, SIZE[1])
+        camera = open_camera(index, settle_s=0)     # the white balance settles while the ball is placed
         while not done.is_set():
             started = time.monotonic()
             ok, frame = camera.read()

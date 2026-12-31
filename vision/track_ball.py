@@ -12,8 +12,9 @@ import numpy as np
 from vision.calibrate import AMBER, INK, MINT, MUTED, WHITE
 from vision.calibrate_paddle import overlay
 from vision.calibration import save_json
+from vision.camera import open_camera
 from vision.extrinsics import LENS, SIZE
-from vision.tracking import HZ, MAX_DT, PROFILE, SESSION, Tracker, retaped_pose, summarize
+from vision.tracking import HZ, MAX_DT, PROFILE, SESSION, Tracker, wrist_pose, summarize
 
 
 TITLE = "SO-101  |  Read-only ball tracking"
@@ -62,7 +63,7 @@ class Trial:
         if settings.get("estimator"):
             from vision.estimator import load_estimator
             self.model = load_estimator(settings["estimator"])
-        self.tracker = Tracker(retaped_pose(), self.model)
+        self.tracker = Tracker(wrist_pose(), self.model)
         self.folder = folder
         self.rows = []
         self.settings = settings
@@ -103,14 +104,10 @@ class Trial:
 
 
 def live(trial, camera_index, seconds):
-    camera = cv2.VideoCapture(camera_index)
+    camera = open_camera(camera_index)
     started = None
     failures = 0
     try:
-        if not camera.isOpened():
-            raise ValueError("Cannot open camera. Check index and camera permission.")
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, SIZE[0])
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, SIZE[1])
         cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
         preview = Tracker(trial.tracker.pose, trial.model)
         while True:
@@ -145,7 +142,7 @@ def live(trial, camera_index, seconds):
 def replay(trial, source):
     saved = json.loads((source / "session.json").read_text())
     if not saved["save_frames"] or saved["session"] != SESSION or saved["lens"] != LENS.name:
-        raise ValueError("Replay needs a retaped trial recorded with --save-frames")
+        raise ValueError("Replay needs a current-mount trial recorded with --save-frames")
     trial.settings["trial"] = saved["trial"]
     trial.start()
     with (source / "frames.csv").open(newline="") as stream:
@@ -171,7 +168,7 @@ def main():
     source.add_argument("--camera", type=int, help="live camera index; Space starts logging, Q ends")
     source.add_argument("--replay", type=Path, help="saved trial folder; never opens the camera")
     parser.add_argument("--trial", choices=("empty", "stationary", "roll"))
-    parser.add_argument("--estimator", type=Path, help="optional retaped neural estimator; default is geometry")
+    parser.add_argument("--estimator", type=Path, help="optional neural estimator; default is geometry")
     parser.add_argument("--seconds", type=float, help="live duration after Space (default 20)")
     parser.add_argument("--save-frames", action="store_true", help="save native BMPs, ~187 MB/s at 30 Hz; max 10 s")
     parser.add_argument("--output", type=Path, help="new folder (default outputs/tracking/TIMESTAMP)")

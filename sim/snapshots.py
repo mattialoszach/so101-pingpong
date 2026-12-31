@@ -90,7 +90,20 @@ def visual_tree(profile):
         butt = length + measured["blade_length_mm"] / 2000
         wrap = measured["jaw_tip_from_butt_mm"] / 1000
         tape = "0.06 0.065 0.075 1"
-        if profile["jaw_model"].get("park_open"):
+        if "mount" in profile:
+            # Cut handle: outline read from the calibrated wrist photo, thickness and hidden part estimated.
+            core = half * 0.65
+            grip_mesh(assets, "cut_handle", [(-butt, -width, width, thickness), (-0.120, -width, width, thickness),
+                                             (-0.106, -width, width, core), (-0.0945, -width, width, core)])
+            grip_mesh(assets, "blade_shoulders", [(-0.0945, -0.021, 0.021, core), (-0.086, -0.034, 0.034, core),
+                                                  (-0.076, -0.045, 0.047, core), (-0.066, -0.045, 0.047, core)])
+            for name in ("cut_handle", "blade_shoulders"):
+                decorate(blade, "0.53 0.51 0.43 1", type="mesh", mesh=name)
+            grip_mesh(assets, "jaw_tape", [(-butt, -0.040, 0.047, 0.022), (-0.146, -0.037, 0.045, 0.021),
+                                           (-0.125, -0.034, 0.037, 0.017), (-0.110, -0.022, 0.022, 0.012),
+                                           (-0.103, -0.012, 0.012, 0.007)], bevel=0.5)
+            decorate(blade, tape, type="mesh", mesh="jaw_tape")
+        elif profile["jaw_model"].get("park_open"):
             neck = length - butt
             core = half * 0.65
             grip_mesh(assets, "tapered_handle", [

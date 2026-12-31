@@ -9,7 +9,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "configs/reference.json"
 TAPED = ROOT / "configs/taped.json"
-WRIST = ROOT / "configs/wrist-provisional.json"
+WRIST = ROOT / "configs/mount-20261231.json"
 ARM = ROOT / "assets/so101/arm.xml"
 JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
 PHYSICS_HZ = 480
@@ -18,6 +18,8 @@ CONTROL_HZ = 30
 
 def load_profile(path=REFERENCE):
     profile = json.loads(Path(path).read_text())
+    if str(profile.get("base", "")).endswith(".json"):      # a mount profile plus changed or added keys
+        profile = {**json.loads((Path(path).parent / profile["base"]).read_text()), **profile, "base": "reference"}
     if profile.get("base") == "reference":
         profile = {**json.loads(REFERENCE.read_text()), **profile}
         measured = profile["measurements"]
@@ -25,7 +27,9 @@ def load_profile(path=REFERENCE):
             raise ValueError("measurements must be finite and positive")
         jaw = profile["jaw_model"]
         profile["paddle"].update(measured_paddle(measured, jaw))
-        if jaw.get("grip_axis") == "width":
+        if "mount" in profile:                              # blade pose measured through the wrist camera
+            profile["paddle"].update(profile["mount"]["paddle"])
+        elif jaw.get("grip_axis") == "width":
             right = jaw.get("fixed_side", "left") == "right"
             profile["home_rad"][JOINTS.index("wrist_roll")] += np.pi / 2 if right else -np.pi / 2
             half = np.sqrt(0.5)
@@ -191,8 +195,9 @@ def model_tree(profile):
 
 
 def set_gripper_home(model, data, profile):
-    if profile.get("jaw_model", {}).get("park_open", False):
-        opening = model.joint("gripper").range[1]
+    jaw = profile.get("jaw_model", {})
+    if jaw.get("park_open", False) or "gripper_rad" in jaw:
+        opening = jaw.get("gripper_rad", model.joint("gripper").range[1])
         data.joint("gripper").qpos[0] = opening
         data.actuator("gripper").ctrl[0] = opening
 

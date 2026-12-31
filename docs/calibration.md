@@ -158,8 +158,8 @@ the placement checks consistency, but cannot reveal a common alignment error.
 
 ### Preview an existing fit
 
-Use only a session captured **after the last remount**. All
-sessions up to `20261223-140228` predate the December 31 remount. Remove the paper, close any old camera
+Use only a session captured **after the last remount**. The
+current one is `20261231-192400`; earlier sessions predate the December 31 remount. Remove the paper, close any old camera
 window with **Q**, and replace `SESSION` with the new folder name:
 
 ```sh

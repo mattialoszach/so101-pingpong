@@ -18,15 +18,19 @@ After that, 60 s in at least 3 of 5 tries. Bouncing comes later.
   D=32, the test showed no overshoot. Pan and shoulder ring at about 3–4 Hz.
 - The policy depends on a level paddle. In simulation (60 episodes of 10 s):
 
-| Unknown paddle lean | Five-joint policy `real-retaped-1500` | Wrist-only prototype |
-|---|---:|---:|
-| 0° | 53 | 50–54 |
-| 0.5° | 28 | 49 |
-| 1° | 13 | 44 |
-| 2° | 0 | 25 (48 if the lean is known) |
+| Paddle lean | Five-joint policy `real-retaped-1500` | Two wrist joints, lean unknown | Two wrist joints, lean known to 0.5° |
+|---|---:|---:|---:|
+| 0° | 45 | 49 | 48 |
+| 1° | 11 | 43 | 47 |
+| 2° | 1 | 25 | 45 |
 
-The prototype is untuned and this simulation has no paddle wobble. Use the
-table to compare the two, not to predict results on the arm.
+Measured on the December 31 mount profile. The prototype is untuned and this
+simulation has no paddle wobble. Use the table to compare the two, not to predict
+results on the arm. The code is in `outputs/prototypes/` (local, not in Git).
+
+**The paddle probably was not level in earlier runs.** All level recordings say
+exactly 0.0/0.0, but on one unchanged mount (December 23 afternoon to 24) their
+encoder pitch varies by about 5°. That alone could explain the lost balls.
 
 ## Design
 
@@ -34,8 +38,8 @@ table to compare the two, not to predict results on the arm.
 |---|---|
 | Joints | Wrist flex and wrist roll balance. Pan, shoulder and elbow hold still. |
 | Controller | Spring/damper on ball position and speed. No trained policy. |
-| Ball detection | Keep it, with a less strict shape check (it ended 3 of the 4 runs). |
-| Position | Keep the neural estimator, retrained for the new camera pose. |
+| Ball detection | Keep it. It now ignores the thin orange edge of the rubber. The shape check ended 3 of the 4 old runs; test it on a rolling ball before loosening it. |
+| Position | Keep the neural estimator, retrained for the new mount (`weights/mount-20261231-estimator.pt`). |
 | Speed | Replace the smoothed frame difference with a motion filter. It estimates position, speed and paddle lean, allows for camera delay, and predicts through missed frames. |
 | Servo gain | Start at P=64, D=32 on the wrist. |
 | Tilt range | Start at ±5.7°. If faster balls are lost, try ±8–10° before adding joints. |
@@ -43,37 +47,42 @@ table to compare the two, not to predict results on the arm.
 
 ## Steps
 
-### 1. Mount and calibration (in progress)
+### 1. Mount and calibration (done except the checks below)
 
-The paddle was remounted. Photos from December 31 show tape around the handle
-and gripper, a narrowed bare-wood neck with ragged notches, and packing at the butt.
+- [x] **Camera pose:** session `20261231-192400`, three placements, agreeing within
+      0.6 mm across and 1.3 mm along the paddle.
+- [x] **Mount profile:** `configs/mount-20261231.json`. The same with measured servo
+      response, delay and late frames: `configs/real-20261231.json`.
+- [x] **Position estimator** retrained: 0.27 / 2.36 mm error in simulation.
+- [x] **Camera settings:** 10 ms shutter, fixed gain and white balance, applied by
+      every program that opens the camera (`vision/camera.py`). A resting ball was
+      found in 90 of 90 live frames with 0.03 / 0.2 mm jitter.
 
-- [ ] With motor power off, press on the paddle tip and sides. Brace the neck
-      and handle if anything flexes or shifts. Do this **before** calibrating.
-- [ ] Measure the paddle again:
+| Value | Old mount | New mount | Source |
+|---|---:|---:|---|
+| Paddle angle in the gripper | 0° (assumed) | −3° | Jaw edge in the wrist photo, about ±1° |
+| Handle width between the jaws | 34 mm | 23 mm | Gripper angle fitted to the photo; the neck measures 24 mm |
+| Weight | 112 g | 95 g | Reported 90–100 g |
+| Balance point from butt | 140 mm | 147 mm | Calculated, not measured |
+| Handle length | 105 mm | 95 mm | Estimated: the blade sits about 10 mm closer |
 
-| Measurement | Old profile | New mount |
-|---|---:|---|
-| Weight | 112 g | 90–100 g (reported; exact value needed) |
-| Balance point from butt | 140 mm | |
-| Total length | 251 mm (from handle + blade) | |
-| Handle length | 105 mm | |
-| Handle width × thickness | 34 × 20 mm | |
-| Butt to jaw tips | 69 mm | |
+Still open, none of it blocks the simulation work:
 
-- [ ] Run the [camera-to-paddle calibration](calibration.md#camera-to-paddle-pose)
-      with three PADDLE-1 placements.
-- [ ] Create a new profile in `configs/` from both, then retrain the estimator.
+- [ ] With motor power off, press on the paddle tip and sides. The bare-wood neck is
+      thin and notched. If it flexes, brace it and calibrate again.
+- [ ] With the arm connected, run `uv run --locked --extra hardware python -m hardware.read_gripper`
+      (reads only) and compare with `gripper_rad` 0.10 in the mount profile.
 
-Lens calibration and the LeRobot motor calibration stay valid as long as the
-lens, motors and horns were not changed.
+Lens calibration and the LeRobot motor calibration are unchanged. Correcting the
+weight or gripper angle does not require retraining the estimator; a new camera
+pose does.
 
-**Until this step is done, do not run `launch/balance.sh`.** It still uses the
-camera pose of the previous mount.
+**Do not run `launch/balance.sh`.** It still uses the old five-joint policy, which
+was trained for the previous mount.
 
 ### 2. Simulation
 
-- [ ] Add what the real arm showed: paddle lean and slow droop, wrist overshoot,
+- [ ] Start from `configs/real-20261231.json` and add what the real arm showed: paddle lean and slow droop, wrist overshoot,
       3–4 Hz wobble, play in the grip, missed detections, ball sticking slightly.
 - [ ] Replay the recorded wrist tests to check that the simulated wrist responds
       like the real one.
@@ -84,8 +93,8 @@ and missed detections.
 
 ### 3. Arm without a ball
 
-- [ ] Measure the actual paddle lean in both directions. Every earlier level
-      recording says exactly 0.0/0.0; confirm whether those were measured.
+- [ ] Measure the actual paddle lean in both directions with an inclinometer. Do not
+      enter 0.0/0.0 unless that is the reading.
 - [ ] Measure the camera delay with a small wrist wiggle (test to be written).
 - [ ] Check that the wrist moves smoothly at P=64, D=32.
 

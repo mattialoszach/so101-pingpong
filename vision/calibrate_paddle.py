@@ -10,6 +10,7 @@ import numpy as np
 
 from vision.calibrate import AMBER, HOLD, INK, MINT, MUTED, WHITE
 from vision.calibration import save_json
+from vision.camera import open_camera
 from vision.extrinsics import (
     AXES, BALL_Z, FACE, INTRINSICS, LENS, SEATS, SIZE, Ball, Seat, combine,
     detect_ball, detect_target, validation,
@@ -274,14 +275,8 @@ def live(session, *, preview=False, check_ball=False, record_balls=None):
     if preview and session.pose is None:
         raise ValueError("Preview needs at least two accepted PADDLE-1 placements")
     samples = BallSamples(record_balls) if record_balls else None
-    camera = cv2.VideoCapture(session.settings["camera"])
+    camera = open_camera(session.settings["camera"])
     try:
-        if not camera.isOpened():
-            raise ValueError("Cannot open camera. Check index and camera permission.")
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, SIZE[0])
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, SIZE[1])
-        for _ in range(5):
-            camera.grab()
         cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
         clear = session.count > 0
         queued = False
