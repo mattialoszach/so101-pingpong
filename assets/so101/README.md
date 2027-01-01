@@ -18,5 +18,5 @@ servo parameters to `sim/model.py`, where they are applied before compilation.
 No visual paddle mesh is distributed. The XML alone is not the complete environment.
 
 The five additional STLs in `visual/` are unmodified base and wrist parts from the
-same revision and license. Only `sim/snapshots.py` loads them for external views,
+same revision and license. Only `sim/visual.py` loads them for external views,
 using the upstream visual transforms. They are not part of the training model.

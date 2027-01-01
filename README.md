@@ -1,94 +1,140 @@
-# SO-101 ball balancing
+# Balancing a ping-pong ball with an SO-101 arm
 
-![The same paddle calibration target seen by the real wrist camera and rendered in MuJoCo](assets/report/phase2-wrist-pair.jpg)
+A 3D-printed robot arm holds a ping-pong paddle and keeps a ball on it, using only the small
+camera on its wrist. We tried two ways of controlling it: a classic controller (motion filter plus
+spring and damper) and policies trained with reinforcement learning in MuJoCo. Both work on the real
+arm. In our longest run the ball stayed on the paddle for almost six minutes in one go.
 
-An SO-101 arm with a taped ping-pong paddle and a wrist camera, learning to keep
-a ball on the paddle. Above: the real wrist camera (left, previous mount) and its
-MuJoCo counterpart (right).
+| Rolling the ball on | Pushing it with a finger |
+|---|---|
+| ![A ball is rolled onto the paddle and the arm brings it to the centre](assets/readme/roll.gif) | ![A finger pushes the ball and the arm catches it again](assets/readme/push.gif) |
 
-**Status, January 1, 2027:** slow balls balance on the real arm, using two wrist
-joints. The longest stretch without losing the ball was 347 s with a learned policy
-(`rl-fast`) and 12 s with the classic controller. Faster balls still often roll off. **[Read the current plan](docs/plan.md).**
+If nobody touches the ball, it comes to rest and just stands there:
+
+![The ball standing still on the paddle, with a timer](assets/readme/standing-still.gif)
 
 ## Setup
 
-Python 3.12 and `uv`, from the repository root:
+![The real arm with paddle and wrist camera, and the same arm in simulation](assets/readme/setup.jpg)
+
+- SO-101 follower arm with STS3215 servos
+- a normal paddle with a shortened handle, clamped in the gripper and wrapped in tape
+- an InnoMaker 1080p USB camera on the wrist, looking along the paddle at 30 images per second
+- a laptop, everything runs on its CPU
+
+The camera moves together with the paddle. That is handy because the ball position comes out directly
+in paddle coordinates, but the camera cannot tell if the paddle is level. So we level it once with a
+phone before a run, and the controller estimates the remaining lean while balancing.
+
+## How it works
+
+![From the camera image to the wrist goals, and the two networks](assets/readme/pipeline.png)
+
+1. **Find the ball.** Orange colour plus a check that the outline is round and has the right size.
+2. **Position net.** A small network turns the last three detections into a position on the paddle. It
+   was trained only on simulated detections. In simulation it is off by about 0.3 mm across the paddle
+   and 2.4 mm along the handle, where the camera looks at a very flat angle.
+3. **Motion filter.** A Kalman filter estimates position, speed and paddle lean. It also makes up for
+   the age of the image (we measured 43 ms) and carries on when the ball is missed for a few images.
+4. **Controller.** Gives new goals for the two wrist joints, 30 times per second.
+
+These are the controllers we compared:
+
+| Name | What it does |
+|---|---|
+| `classic` | Spring and damper on the filter output, gains tuned automatically in simulation |
+| `rl-filter` | Policy that sees the filter output |
+| `rl-history` | Policy without the filter, sees the last 10 raw measurements and has to figure out speed and delay itself |
+| `rl-smooth` | Filter output and the last 6 raw measurements, pays a penalty for jerky motion |
+| `rl-fast` | Like `rl-smooth`, but may tilt the wrist further (9° instead of 6°) and twice as fast |
+
+All policies are small MLPs with two hidden layers of 256, trained with our own PPO code.
+
+## From five joints to two
+
+At first we trained a policy that moves all five arm joints (the sixth motor is only the gripper). It
+worked nicely in simulation. On the real arm it lost the ball within a second, in all four attempts.
+Shoulder and elbow have to carry the weight of the whole arm, so they need a lot of torque, sag a bit and
+react late. The policy tried to correct that, and the arm started to swing at 3 to 4 Hz.
+
+![Joint angles with five joints and with two joints](assets/readme/five-vs-two.png)
+
+So now pan, shoulder and elbow only hold their position, and the two wrist joints do the balancing. They
+carry almost no weight, and two joints are enough to tilt the paddle in every direction. This made a big
+difference. The old five-joint code is still in the
+[history](https://github.com/mattialoszach/so101-pingpong/tree/901ae12).
+
+## Simulation and training
+
+The MuJoCo model uses the measured size and weight of our paddle, and the camera pose comes from a
+printed marker sheet. This is the wrist camera next to its simulated version, with the ball at the
+same spot:
+
+![Real wrist camera image next to the simulated one](assets/readme/wrist-view.jpg)
+
+A clean simulation was not enough, so we kept adding what we saw in the logs of the real arm: slow servos
+with friction, camera delay, missed detections, a paddle that is not quite level and wobbles, and a handle
+that bends a little. Most of this is random in every episode, and so are the ball's starting speed and the
+pushes. One policy takes about 7 million steps, which is roughly 15 minutes on the laptop.
+
+Here is the same kind of push on the real arm and in simulation, both with `rl-fast`:
+
+![A push on the real arm and in simulation](assets/readme/real-vs-sim.gif)
+
+## Results
+
+In simulation, we roll the ball once from near the middle and check if it is still on the paddle after 10
+seconds (400 runs per point, paddle leaning by 1°):
+
+![Success rate of all controllers against the speed of the ball](assets/readme/benchmark.png)
+
+In this test the tuned classic controller is about as good as `rl-smooth`. `rl-fast` is clearly
+better, mostly because it is allowed to move more. Without the filter (`rl-history`) it gets a lot worse.
+
+On the real arm we tried different things with each controller (rolling the ball on, pushing it, just letting
+it stand), so we don't compare times there. The longest run was with `rl-fast`, 5 min 52 s without losing
+the ball:
+
+![Distance of the ball from the centre during two long runs](assets/readme/long-run.png)
+
+In the calmest run the ball stayed within 3 mm for almost a minute while the wrist hardly moved.
+Once it stands still there is nothing left to correct, so in principle it can stay there forever. In
+practice the motors get warm from holding the arm up, and we stop at 55 °C.
+
+What doesn't work well yet are fast balls. Above roughly 15 cm/s most of them roll off before the wrist
+has tilted far enough.
+
+## Running it
+
+You need Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv sync --locked
+uv sync --locked --extra vision --extra hardware
+
+uv run mjpython -m sim.demo                        # watch it in simulation (python instead of mjpython on Linux)
+uv run python -m sim.eval_wrist --speed 0.1        # compare all controllers
+uv run python -m sim.wrist_policy hybrid --fast --smooth 0.1 --iters 1000    # train rl-fast
+uv run python -m hardware.deploy sim --controller rl-fast    # the full arm program, without an arm
 ```
 
-## Calibrate the paddle camera
-
-Needed after every remount. This opens the camera only, never the motors. Support
-the arm, switch motor power off, and print
-[PADDLE-1](output/pdf/so101-paddle-1-a4.pdf) at actual size.
+On the real arm, after the [calibration](docs/calibration.md) and after reading the
+[safety notes](docs/hardware.md):
 
 ```sh
-uv run --locked --extra vision python -m vision.calibrate_paddle --camera 0 --thickness-mm 0.1
+./launch/wiggle.sh                                            # no ball, checks camera delay and directions
+./launch/wrist-balance.sh --controller rl-fast --seconds 0    # balance until Q is pressed
 ```
 
-`0.1` is plain paper directly on the rubber; otherwise use the measured height from
-rubber to print. Put the cross 73 mm back from the paddle tip, arrow toward the tip.
-Press **Space** once per placement and place the paper three times. **Q** exits.
-See the [full procedure](docs/calibration.md#camera-to-paddle-pose). The
-[lens calibration](docs/calibration.md#lens-calibration-optional) is separate and
-only needed if the lens was touched.
-
-The shutter, gain and color are set automatically from
-[camera-settings.json](configs/vision/camera-settings.json) (needs `brew install libusb`).
-Run `uv run --locked --extra vision python -m vision.camera` to show them, `--apply` or `--reset` to change them.
-
-## Simulation
-
-No camera or robot needed:
-
-```sh
-uv run --locked --extra vision mjpython -m sim.live_camera             # interactive demo (macOS)
-uv run --locked --extra vision python -m sim.eval_camera --episodes 1  # short check
-```
-
-On other systems, use `python` instead of `mjpython`. In the demo, **Enter** starts
-a new episode, **Space** pauses, **N** pushes the ball and **Q** exits. Both still
-use the earlier five-joint policy, on the current mount.
-
-## Real arm
-
-Read the [hardware guide](docs/hardware.md) first. The scripts below **power the arm**.
-
-| Script | Purpose |
+| Folder | |
 |---|---|
-| `launch/gain-test.sh` | Hold still at different servo gains |
-| `launch/servo-test.sh` | Small steps on each joint |
-| `launch/motion-test.sh` | Slow sine motion on each joint |
-| `launch/wiggle.sh` | No ball: level the arm, wiggle the wrist, measure the camera delay |
-| `launch/wrist-balance.sh` | Two-wrist balancing, 2 s with the classic controller by default. `--controller` picks a learned one: `rl-filter`, `rl-history`, `rl-smooth`, or `rl-fast` (wider, faster wrist motion). `--seconds 0` runs until **Q** |
-| `launch/balance.sh` | Earlier five-joint balancing. **Do not run**: its policy was trained for the previous mount. |
-
-## Where things are
-
-| Folder | Contents |
-|---|---|
-| `vision/` | Calibration, ball detection and position estimate |
-| `sim/` | MuJoCo model, training and evaluation |
-| `hardware/` | Motor checks, tests and powered sessions |
-| `configs/` | Paddle, camera and servo profiles. Current: `mount-20261231.json`, `real-20261231.json`, `balance-20261231.json` (two-wrist simulation) |
-| `weights/` | Trained models; check with `shasum -a 256 -c weights/SHA256SUMS` |
-| `outputs/` | Local logs and raw calibration images, not in Git. Keep the calibration sessions. |
-
-| Document | Contents |
-|---|---|
-| [Plan](docs/plan.md) | Current goal, design and next steps |
-| [Calibration](docs/calibration.md) | Camera, lens and motor calibration |
-| [Hardware](docs/hardware.md) | Tests, limits and powered sessions |
-| [Simulation](docs/simulation.md) | Measurements, control loop and noise |
-| [History](docs/history/) | Earlier work: [camera and perception](docs/history/phase2.md), [gallery](docs/history/gallery.md), [training](docs/history/training.md), [experiments](docs/history/experiments.md) |
+| `sim/` | MuJoCo model, training, evaluation |
+| `vision/` | camera calibration, ball detection, position net |
+| `hardware/` | motor access, limits, operator windows, the balancing session |
+| `configs/`, `weights/` | measured setup, simulation settings, trained networks |
 
 ## Credits
 
-Based on [zecice/so101-pingpong-balance](https://github.com/zecice/so101-pingpong-balance/tree/a2e6f88b50e97b93e492debe4279d6047add6716).
-Its released `weights/controller.pt` is included unchanged as `weights/reference.pt`
-for regression checks, not as a starting point for training. SHA-256:
-`a7019d5d1d1bc8911a4aed9bf2dfe80d758daa3b81554ec95c6d6acdca603c43`.
-See `LICENSE.reference` for upstream code and weights, and `assets/so101/README.md`
-for model provenance and modifications.
+The project started from [zecice/so101-pingpong-balance](https://github.com/zecice/so101-pingpong-balance),
+which solves the same task with a learned policy on all five joints. We still use parts of its simulation
+([license](LICENSE.reference), [model files](assets/so101/README.md)). The idea to use only the wrist joints came from
+[FelixW1020/so101-ball-balance](https://github.com/FelixW1020/so101-ball-balance).
