@@ -16,12 +16,10 @@ import numpy as np
 import torch
 
 from hardware.wrist_control import WristController, gains_from
-from sim.eval_wrist import GAINS
-from sim.model import ROOT, load_profile
-from sim.ppo import ActorCritic, ppo_update
-from sim.train_controller import rollout, save_checkpoint
-from sim.vec_env import VecBalanceEnv
-from sim.wrist_env import DT, PROFILE, Sample, WristEnv
+from sim.model import GAINS, ROOT, SIM, load_profile
+from sim.ppo import ActorCritic, ppo_update, rollout
+from sim.vec_env import VecEnv
+from sim.wrist_env import DT, Sample, WristEnv
 
 HISTORY = 10
 RECENT = 6                      # periods of raw samples in a hybrid observation
@@ -32,30 +30,22 @@ FAST_SCALE = 1.0                # with the wider limits
 class Observer:
     """Builds the policy input from the same samples the classic controller gets."""
 
-    def __init__(self, tilt, mode, gains, estimator=None):
-        self.mode = mode
-        self.estimator = WristController(tilt, gains_from(gains)) if estimator is None else estimator
+    def __init__(self, mode, estimator):
+        self.mode, self.estimator = mode, estimator
         self.actions = np.zeros((2, 2))
         self.rows = deque([np.zeros(7)] * HISTORY, maxlen=HISTORY)
         self.ball = np.zeros(2)
 
     def observe(self, sample):
-        classic = self.estimator.act(sample.ball_m, sample.angles, sample.target, sample.fresh)
-        del classic                                              # only its filter is used
+        self.estimator.act(sample.ball_m, sample.angles, sample.target, sample.fresh)     # only its filter is used
         wrist, target = sample.angles[3:5] / 0.1, sample.target[3:5] / 0.1
+        seen = sample.ball_m is not None
+        if seen:
+            self.ball = sample.ball_m / 0.05
+        self.rows.append(np.r_[self.ball, seen, wrist, target])
         if self.mode == "history":
-            seen = sample.ball_m is not None
-            if seen:
-                self.ball = sample.ball_m / 0.05
-            self.rows.append(np.r_[self.ball, seen, wrist, target])
             return np.r_[np.concatenate(self.rows), sample.angles[:3] / 0.02].astype(np.float32)
-        recent = np.zeros(0)
-        if self.mode == "hybrid":
-            seen = sample.ball_m is not None
-            if seen:
-                self.ball = sample.ball_m / 0.05
-            self.rows.append(np.r_[self.ball, seen, wrist, target])
-            recent = np.concatenate(list(self.rows)[-RECENT:])
+        recent = np.concatenate(list(self.rows)[-RECENT:]) if self.mode == "hybrid" else np.zeros(0)
         if self.estimator.filter.state is None:
             estimate = np.zeros(6)
         else:
@@ -73,7 +63,7 @@ def size(mode):
 class PolicyEnv(WristEnv):
     """`smooth` weighs the cost of wrist acceleration; 0 is the reward of the first two policies."""
 
-    def __init__(self, mode, gains, max_lean=3.0, profile=PROFILE, fast=False, smooth=0.0):
+    def __init__(self, mode, gains, max_lean=3.0, profile=SIM, fast=False, smooth=0.0):
         super().__init__(load_profile(profile), fast=fast)
         self.scale, self.smooth = FAST_SCALE if fast else SCALE, smooth
         self.lean_range = [0, max_lean]
@@ -83,7 +73,7 @@ class PolicyEnv(WristEnv):
 
     def reset(self, *, seed=None, options=None):
         sample, info = super().reset(seed=seed, options=options)
-        self.observer = Observer(self.tilt, self.mode, self.gains)
+        self.observer = Observer(self.mode, WristController(self.tilt, gains_from(self.gains)))
         return self.observer.observe(sample), info
 
     def step(self, action):
@@ -106,7 +96,7 @@ class LearnedController:
 
     def __init__(self, actor, mode, estimator, scale=SCALE):
         self.actor, self.scale = actor, scale
-        self.observer = Observer(None, mode, None, estimator)
+        self.observer = Observer(mode, estimator)
 
     @torch.inference_mode()
     def act(self, ball_m, angles, target, fresh=True):
@@ -117,25 +107,12 @@ class LearnedController:
         return np.r_[0.0, 0.0, 0.0, action * self.scale]
 
 
-def load_policy(env, path):
+def load_actor(path):
+    """The network of a saved policy and the settings it was trained with."""
     saved = torch.load(path, map_location="cpu", weights_only=True)
-    torch.set_num_threads(1)
     model = ActorCritic(size(saved["mode"]), 2)
     model.load_state_dict(saved["model"])
-    actor = model.eval().actor
-    scale = FAST_SCALE if saved.get("fast") else SCALE
-
-    def make():
-        observer = Observer(env.tilt, saved["mode"], saved["gains"])
-
-        def act(sample):
-            with torch.inference_mode():
-                action = np.clip(actor(torch.from_numpy(observer.observe(sample))).numpy().astype(float), -1, 1)
-            if sample.fresh:
-                observer.acted(action)
-            return action * scale
-        return act
-    return make
+    return model.eval().actor, dict(mode=saved["mode"], fast=saved.get("fast", False), gains=saved["gains"])
 
 
 def train(args):
@@ -144,10 +121,9 @@ def train(args):
     gains = json.loads(GAINS.read_text())["gains"]
     if args.delay:
         gains["delay"] = args.delay
-    settings = dict(steps=args.steps, reward_scale=0.1, gamma=0.99, lam=0.95)
-    env = VecBalanceEnv(args.workers, args.envs_per_worker, seed=1_000_000 * (args.seed + 1),
-                        env_class=PolicyEnv, mode=args.mode, gains=gains, profile=args.profile, fast=args.fast,
-                        smooth=args.smooth)
+    env = VecEnv(PolicyEnv, args.workers, args.envs_per_worker, seed=1_000_000 * (args.seed + 1),
+                 mode=args.mode, gains=gains, profile=args.profile, fast=args.fast,
+                 smooth=args.smooth)
     model = ActorCritic(env.obs_dim, env.act_dim)
     if args.start:
         saved = torch.load(args.start, map_location="cpu", weights_only=True)
@@ -163,7 +139,7 @@ def train(args):
         for iteration in range(1, args.iters + 1):
             for group in optimizer.param_groups:
                 group["lr"] = args.lr * (1 - (iteration - 1) / args.iters)
-            observation, batch = rollout(env, model, observation, recent, settings)
+            observation, batch = rollout(env, model, observation, recent, steps=args.steps)
             diagnostics = ppo_update(model, optimizer, batch)
             if not np.isfinite(list(diagnostics.values())).all():
                 raise FloatingPointError(f"nonfinite PPO diagnostics at iteration {iteration}")
@@ -173,9 +149,9 @@ def train(args):
                       f"{steps / (time.monotonic() - started):.0f}/s | success "
                       f"{np.mean([episode['success'] for episode in recent]):.1%} | length "
                       f"{np.mean([episode['length'] for episode in recent]):.0f} | KL {diagnostics['kl']:.4f}", flush=True)
-                save_checkpoint(path, dict(model=model.state_dict(), mode=args.mode, gains=gains, fast=args.fast,
+                torch.save(dict(model=model.state_dict(), mode=args.mode, gains=gains, fast=args.fast,
                                            profile=args.profile.name, smooth=args.smooth,
-                                           iteration=iteration, seed=args.seed))
+                                           iteration=iteration, seed=args.seed), path)
     finally:
         env.close()
 
@@ -185,7 +161,7 @@ def main():
     parser.add_argument("mode", choices=("filter", "history", "hybrid"))
     parser.add_argument("--name", help="for the file name (default: the mode)")
     parser.add_argument("--start", type=Path, help="continue from this policy")
-    parser.add_argument("--profile", type=Path, default=PROFILE)
+    parser.add_argument("--profile", type=Path, default=SIM)
     parser.add_argument("--fast", action="store_true", help="wider wrist motion limits (hardware.control.FAST_LIMITS)")
     parser.add_argument("--smooth", type=float, default=0.0, help="cost of wrist acceleration and ball speed")
     parser.add_argument("--delay", type=int, help="camera delay of the motion filter in periods")

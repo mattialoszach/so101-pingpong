@@ -2,7 +2,6 @@
 from copy import deepcopy
 import json
 import math
-from pathlib import Path
 
 from hardware.calibration import ARM_JOINTS, load_arm_calibration
 from hardware.check_arm import MAX_TILT_DEG, MotorReadError, capture, checked_ticks
@@ -32,62 +31,6 @@ def read_snapshot(window, arm, serial, calibration, tilt, folder):
             ], [("back", "Back to step"), ("retry", "Retry reading")], status="READ ONLY   /   CONNECTION ERROR", warning=True)
             if choice == "back":
                 return None
-
-
-def last_shoulder_stop(folder, arm, serial):
-    for summary in sorted(Path("outputs/deploy").glob("*-arm/summary.json"), reverse=True):
-        try:
-            result = json.loads(summary.read_text())
-            settings = result["settings"]
-            if settings["adapter_serial"] != serial:
-                continue
-            timeout = result.get("trim_timeout")
-            shoulder_stop = (timeout["joint"] == "shoulder_lift" if timeout is not None
-                             else result["reason"].startswith("shoulder_lift: requested "))
-            if result["torque"] != "released" or not result["stopped"] or not shoulder_stop:
-                return None
-            reference = Path(settings["reference"])
-            if reference.parent.resolve() != folder.resolve():
-                return None
-            recording = reference.with_suffix("").with_suffix(".json")
-            report = json.loads(recording.read_text())
-            if (report["adapter_serial"] == serial and report["kind"] == "level_candidate"
-                    and checked_ticks(report, arm) == settings["home_ticks"]):
-                return report
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            return None
-        return None
-
-
-def check_reach(window, folder, arm, serial, calibration, previous):
-    from sim.check_pose import compare_reach
-
-    try:
-        baseline = compare_reach(previous, arm)
-    except (ValueError, RuntimeError) as error:
-        window.error(f"Cannot estimate reach: {error}. No motor commands sent.")
-        return
-    reading = baseline
-    while True:
-        reach, nominal, load, reference_load = reading
-        label = "Last stop" if reading is baseline else "New reading"
-        comparison = (f"{reference_load:.2f} N·m in training" if reading is baseline
-                      else f"{baseline[2]:.2f} N·m at last stop")
-        choice, _ = window.ask("Compare paddle reach", [
-            f"{label}: about {reach} cm from the base axis to the paddle centre. Training pose: {nominal} cm. No exact match required.",
-            f"Estimated shoulder load: {load:.2f} vs {comparison}. These are model estimates, not motor readings or safe limits.",
-            "Disconnect motor power. Check for binding, taut cables or contact with the support. If clear, support the level paddle closer to the base. Never force a joint.",
-            "Remove the ball. With the arm supported and hands clear, restore motor power for Read reach. This does not change the start pose or calibration.",
-        ], [("back", "Back to setup"), ("read", "Read reach")], status="READ ONLY   /   TORQUE OFF REQUIRED")
-        if choice == "back":
-            return
-        snapshot = read_snapshot(window, arm, serial, calibration, None, folder)
-        if snapshot is not None:
-            _, report = snapshot
-            try:
-                reading = compare_reach(report, arm)
-            except (ValueError, RuntimeError) as error:
-                window.error(f"Reading rejected: {error}. The comparison has not changed.")
 
 
 def measure_joint(window, folder, manifest, arm, serial, calibration, joint):
@@ -146,22 +89,13 @@ def guided_start(path, calibration, serial, window):
     if home is None:
         raise ValueError("Select a session with a measured level candidate first")
     window.completed = set(signs)
-    previous = last_shoulder_stop(folder, arm, serial)
     steps = [
         "Secure the base and remove the ball. Close all other motor programs. Keep the camera and paddle mounts unchanged.",
         "Disconnect motor power before moving the arm. Support it mechanically, black face up. Do not hold it by hand.",
         "Keep the elbow bent and the paddle comfortably within reach of the base, not stretched out. Leave space for the paddle to tilt.",
         "Calibration and completed direction checks are saved. Measure level where the paddle rests, not at a saved pose.",
     ]
-    actions = [("start", "Continue setup")]
-    if previous is not None:
-        steps.insert(0, "The shoulder did not follow the last correction. Check reach and mechanical clearance before another powered run.")
-        actions.insert(0, ("reach", "Check reach"))
-    while True:
-        choice, _ = window.ask("Prepare the arm", steps, actions)
-        if choice == "start":
-            break
-        check_reach(window, folder, arm, serial, calibration, previous)
+    window.ask("Prepare the arm", steps, [("start", "Continue setup")])
     while True:
         entries = manifest["directions"]
         joint = active_joint(entries) or next((name for name in ARM_JOINTS if name not in entries), None)

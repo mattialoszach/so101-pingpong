@@ -281,7 +281,7 @@ def live(session, *, preview=False, check_ball=False, record_balls=None):
         clear = session.count > 0
         queued = False
         anchor = None
-        notice_until = 0
+        notice, notice_until = "", 0
         while True:
             ok, frame = camera.read()
             if not ok or frame.shape[1::-1] != SIZE:

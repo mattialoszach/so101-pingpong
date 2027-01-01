@@ -18,8 +18,7 @@ import numpy as np
 
 from hardware.calibration import ARM_JOINTS
 from hardware.check_arm import MAX_SPREAD, read
-from hardware.control import LIMITS, PERIOD, Stop
-from hardware.start_panel import at_start, errors
+from hardware.control import LIMITS, PERIOD, Stop, errors, within
 
 
 MAX_TRIM = 26                       # total goal change per pitch joint, ticks
@@ -37,7 +36,7 @@ HELD = 8                            # consecutive settled periods before trimmin
 def close_to_level(ticks, evidence):
     delta = errors(ticks, evidence.home)
     pitch = sum(evidence.signs[name] * (ticks[name] - evidence.home[name]) for name in PITCH)
-    return at_start(delta, MAX_SPREAD) and abs(pitch) <= MAX_SPREAD
+    return within(delta, MAX_SPREAD) and abs(pitch) <= MAX_SPREAD
 
 
 def correct_sag(follower, initial, clock, display, log, totals, *, feedback=None):

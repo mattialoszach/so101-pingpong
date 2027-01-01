@@ -1,6 +1,4 @@
-"""PPO in plain PyTorch: actor-critic networks, GAE and the clipped update. The training loop is in train_controller.py."""
-from __future__ import annotations
-
+"""PPO in plain PyTorch: actor-critic networks, GAE and the clipped update. The training loop is in wrist_policy.py."""
 import numpy as np
 import torch
 import torch.nn as nn
@@ -23,7 +21,7 @@ def mlp(inp: int, out: int, hidden: int = 256, layers: int = 2, out_gain: float 
 class ActorCritic(nn.Module):
     """Separate actor and critic MLPs. Gaussian policy: the actor gives the mean, the std is a learned obs-independent parameter."""
 
-    def __init__(self, obs_dim: int = 29, act_dim: int = 5, hidden: int = 256, init_std: float = 0.5):
+    def __init__(self, obs_dim: int, act_dim: int, hidden: int = 256, init_std: float = 0.5):
         super().__init__()
         self.actor = mlp(obs_dim, act_dim, hidden, out_gain=0.01)
         self.critic = mlp(obs_dim, 1, hidden, out_gain=1.0)
@@ -54,6 +52,37 @@ def compute_gae(rew, val, val_next, done, gamma=0.99, lam=0.95):
         last = delta[tick] + gamma * lam * (1.0 - done[tick]) * last
         adv[tick] = last
     return adv, adv + val
+
+
+@torch.no_grad()
+def rollout(env, model, observation, recent, *, steps=256, reward_scale=0.1):
+    """Collect `steps` control periods from all environments. Finished episodes are appended to `recent`."""
+    shape = (steps, env.n_envs)
+    observations = np.empty((*shape, env.obs_dim), np.float32)
+    actions = np.empty((*shape, env.act_dim), np.float32)
+    log_probs, values, rewards, done = (np.empty(shape, np.float32) for _ in range(4))
+    timeouts = []
+    for tick in range(steps):
+        action, log_prob, value = model.act(torch.from_numpy(observation))
+        observations[tick], actions[tick] = observation, action.numpy()
+        log_probs[tick], values[tick] = log_prob.numpy(), value.numpy()
+        observation, reward, terminated, truncated, final, episodes = env.step(actions[tick])
+        rewards[tick] = reward * reward_scale
+        done[tick] = terminated | truncated
+        for index in np.flatnonzero(truncated & ~terminated):
+            timeouts.append((tick, index, final[index]))
+        recent.extend(episodes)
+
+    next_values = np.empty_like(values)
+    next_values[:-1] = values[1:]
+    next_values[-1] = model.value(torch.from_numpy(observation)).numpy()
+    next_values[done.astype(bool)] = 0
+    if timeouts:
+        ticks, indices, states = zip(*timeouts)
+        next_values[ticks, indices] = model.value(torch.from_numpy(np.stack(states))).numpy()
+    advantages, returns = compute_gae(rewards, values, next_values, done)
+    batch = {"obs": observations, "act": actions, "logp": log_probs, "adv": advantages, "ret": returns}
+    return observation, {key: torch.from_numpy(array).flatten(0, 1) for key, array in batch.items()}
 
 
 def ppo_update(ac, opt, batch, epochs=10, minibatches=8, clip=0.2, vf_coef=0.5, ent_coef=0.0, max_grad=0.5, target_kl=0.03):

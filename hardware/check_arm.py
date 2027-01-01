@@ -1,14 +1,12 @@
 """Read five SO-101 motors without configuration, torque changes or gripper traffic."""
-import argparse
 from dataclasses import asdict
 from datetime import datetime
 import json
 import math
-from pathlib import Path
 from statistics import median
 import time
 
-from hardware.calibration import ARM_JOINTS, DEFAULT_FILE, load_arm_calibration
+from hardware.calibration import ARM_JOINTS
 
 
 MIN_MARGIN = 60
@@ -146,32 +144,3 @@ def capture(arm, serial, calibration, level_deg, folder):
         json.dump(report, stream, indent=2, allow_nan=False)
         stream.write("\n")
     return path, report
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", required=True, help="USB serial number of the follower adapter")
-    parser.add_argument("--file", type=Path, default=DEFAULT_FILE, help="existing LeRobot calibration")
-    parser.add_argument("--level-deg", nargs=2, type=float, metavar=("ACROSS", "ALONG"),
-                        help="independent inclinometer readings in degrees on the supported black face")
-    args = parser.parse_args()
-    if args.level_deg is not None and not all(map(math.isfinite, args.level_deg)):
-        parser.error("provide two finite measured angles")
-    try:
-        arm = load_arm_calibration(args.file)
-        path, report = capture(arm, args.serial, args.file, args.level_deg, Path("outputs/hardware"))
-    except (OSError, ValueError, RuntimeError) as error:
-        parser.exit(1, f"Arm check stopped: {error}\n")
-    print("Five calibrations matched. Torque off at start and end. No motion authorized.")
-    for joint, result in report["joints"].items():
-        print(f"{joint:15} {result['median_ticks']:4} ticks   spread {result['spread_ticks']:4}   "
-              f"margin {result['margin_ticks']:4}")
-    for issue in report["issues"]:
-        print(f"Flag: {issue}")
-    print(f"Saved {path}")
-    if args.level_deg is not None and report["issues"]:
-        parser.exit(2, "Not a level candidate. Saved the observation only.\n")
-
-
-if __name__ == "__main__":
-    main()

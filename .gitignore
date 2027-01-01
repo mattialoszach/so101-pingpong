@@ -2,6 +2,6 @@
 __pycache__/
 *.py[cod]
 outputs/
-/output/pdf/so101-checkerboard-15mm.pdf
+output/
 .DS_Store
 MUJOCO_LOG.TXT

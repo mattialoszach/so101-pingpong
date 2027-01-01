@@ -1,78 +1,47 @@
-"""Train a new wrist estimator from simulated trajectories and analytic sphere detections."""
+"""Train the ball position network on simulated runs and the detections a camera would make of them."""
 import argparse
 from copy import deepcopy
-from hashlib import sha256
+import json
 from pathlib import Path
 
-import mujoco
 import numpy as np
 import torch
 
-from sim.env import BalanceEnv, FdVel, push_schedule
-from sim.model import CONTROL_HZ, ROOT, load_profile
-from sim.ppo import ActorCritic
+from hardware.wrist_control import WristController, gains_from
+from sim.model import CONTROL_HZ, GAINS, SIM, load_profile
+from sim.wrist_env import WristEnv
 from vision.estimator import HISTORY, POSITION_SCALE, VELOCITY_SCALE, features, network, specification
-from vision.extrinsics import BALL_Z, RADIUS
-from vision.tracking import HZ, PROFILE, wrist_pose
+from vision.extrinsics import RADIUS
+from vision.tracking import wrist_pose
 
 
-POLICY = ROOT / "weights/taped-recovery-100.pt"
-
-
-def frozen_actor(path=POLICY):
-    """A checksummed policy from weights/ (default: the bundled recovery policy)."""
-    path = Path(path)
-    if path.resolve().parent != (ROOT / "weights").resolve():
-        raise ValueError("Policies must be installed in weights/ and listed in weights/SHA256SUMS")
-    digest = sha256(path.read_bytes()).hexdigest()
-    if f"{digest}  weights/{path.name}" not in (ROOT / "weights/SHA256SUMS").read_text().splitlines():
-        raise ValueError("Frozen policy checksum mismatch")
-    controller = ActorCritic()
-    controller.load_state_dict(torch.load(path, map_location="cpu", weights_only=True)["model"])
-    return controller.eval().requires_grad_(False).actor
-
-
-@torch.inference_mode()
-def collect(actor, count, seed):
-    env = BalanceEnv(load_profile(PROFILE))
-    if not np.isclose(env.radius, POSITION_SCALE) or HZ != CONTROL_HZ or not np.isclose(env.ball_radius, RADIUS):
-        raise ValueError("Unexpected blade, ball or control rate")
+def collect(count, seed):
+    """Ball centres and speeds in the blade frame while the classic controller runs with extra noise."""
+    profile = load_profile(SIM)
+    profile["balance"]["launch"]["within_m"] = 0.061                # cover the whole blade
+    env = WristEnv(profile)
+    gains = gains_from(json.loads(GAINS.read_text())["gains"])
     rng = np.random.default_rng(seed)
-    centers = np.empty((count, 3))
-    speeds = np.empty((count, 2))
-    ages = np.empty(count, dtype=int)
+    centers, speeds, ages = np.empty((count, 3)), np.empty((count, 2)), np.empty(count, dtype=int)
     index = episodes = 0
-    try:
-        while index < count:
-            observation, _ = env.reset(seed=int(rng.integers(1_000_000, 2**31)))
-            episodes += 1
-            env.pushes = push_schedule(rng, int(rng.integers(3)))
-            noise = rng.uniform(0.02, 0.45)
-            velocity = FdVel()
-            if rng.random() < 0.75:
-                angle = rng.uniform(0, 2 * np.pi)
-                radius = 0.061 * np.sqrt(rng.random())
-                offset = [radius * np.cos(angle), radius * np.sin(angle), BALL_Z + rng.uniform(0, 0.003)]
-                ball = env.data.joint("ball_joint")
-                ball.qpos[:3] = env.data.geom_xpos[env.blade] + env.rotation @ offset
-                ball.qvel[:2] = rng.uniform(-0.15, 0.15, 2)
-                mujoco.mj_forward(env.model, env.data)
-                env.filter.reset()
-                observation = env._observe(env.ball_state()[0])
-            for tick in range(env.max_steps):
-                position, height, _ = env.ball_state()
-                centers[index, :2], centers[index, 2] = position, height
-                speeds[index] = velocity.update(position)
-                ages[index] = tick
-                index += 1
-                action = actor(torch.from_numpy(observation)).numpy() + rng.normal(0, noise, 5)
-                observation, _, terminated, truncated, info = env.step(action)
-                if info["bad_qacc"]:
-                    raise ValueError("Unstable simulation during data collection")
-                if terminated or truncated or index == count:
-                    break
-    finally:
-        env.close()
+    while index < count:
+        sample, _ = env.reset(seed=int(rng.integers(1_000_000, 2**31)))
+        controller = WristController(env.tilt, gains)
+        noise, velocity, previous = rng.uniform(0.02, 0.45), np.zeros(2), None
+        episodes += 1
+        for tick in range(env.max_steps):
+            position, height, _ = env.ball_state()
+            if previous is not None:
+                velocity += 0.5 * ((position - previous) * CONTROL_HZ - velocity)
+            previous = position.copy()
+            centers[index], speeds[index], ages[index] = (*position, height), velocity, tick
+            index += 1
+            action = controller.act(sample.ball_m, sample.angles, sample.target, sample.fresh)[3:]
+            sample, _, terminated, truncated, info = env.step(action + rng.normal(0, noise, 2))
+            if info["bad_qacc"]:
+                raise ValueError("Unstable simulation during data collection")
+            if terminated or truncated or index == count:
+                break
     pose = wrist_pose()
     rays = np.einsum("ij,nj->ni", pose.rotation, centers) + pose.translation
     if not np.isfinite(rays).all() or np.any(rays[:, 2] <= RADIUS):
@@ -103,9 +72,8 @@ def augment(windows):
 def train(args):
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
-    actor = frozen_actor()
-    windows, targets = collect(actor, args.frames, args.seed)
-    validation, truth = collect(actor, max(1000, args.frames // 10), args.seed + 1)
+    windows, targets = collect(args.frames, args.seed)
+    validation, truth = collect(max(1000, args.frames // 10), args.seed + 1)
     validation = augment(validation)
     model = network()
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.003)

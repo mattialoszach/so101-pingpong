@@ -1,16 +1,16 @@
 {
-  "source": "sim.tune_wrist on configs/balance-20261231.json, leans [1.0, 2.5]",
+  "source": "sim.tune_wrist on configs/sim.json, failures plus wrist acceleration as cost",
   "gains": {
-    "delay": 3,
-    "lead": 0.961,
-    "frequency": 2.58,
-    "damping": 1.04,
-    "position_noise_m": 0.00272,
-    "along_noise_m": 0.00496,
-    "accel_noise": 0.139,
-    "lean_drift": 0.0233,
-    "lean_start": 0.204,
-    "trim": 0.0432,
+    "delay": 1,
+    "lead": 0.687,
+    "frequency": 2.25,
+    "damping": 0.894,
+    "position_noise_m": 0.0024,
+    "along_noise_m": 0.00523,
+    "accel_noise": 0.132,
+    "lean_drift": 0.0211,
+    "lean_start": 0.159,
+    "trim": 0.0353,
     "limit_rad": 0.098
   }
 }

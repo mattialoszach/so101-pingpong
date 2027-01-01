@@ -7,11 +7,11 @@ import numpy as np
 import torch
 from torch import nn
 
+from sim.model import CONTROL_HZ, MOUNT, ROOT
 from vision.extrinsics import LENS
-from vision.tracking import HZ, PROFILE
 
 
-CHECKPOINT = PROFILE.parents[1] / "weights/mount-20261231-estimator.pt"
+CHECKPOINT = ROOT / "weights/estimator.pt"
 POSITION_SCALE = 0.073
 VELOCITY_SCALE = 0.5
 HISTORY = 3
@@ -19,10 +19,10 @@ HISTORY = 3
 
 def specification():
     """Only what changes the ball's appearance: camera pose, blade and ball. Weights or servo values may change."""
-    profile = json.loads(PROFILE.read_text())
+    profile = json.loads(MOUNT.read_text())
     geometry = dict(camera={key: profile["wrist_camera"][key] for key in ("session", "R", "t_m")},
                     measured={key: profile["measurements"][key] for key in ("blade_thickness_mm", "ball_diameter_mm")})
-    return dict(version=2, hz=HZ, history=HISTORY,
+    return dict(version=2, hz=CONTROL_HZ, history=HISTORY,
                 geometry=sha256(json.dumps(geometry, sort_keys=True).encode()).hexdigest(),
                 lens=sha256(LENS.read_bytes()).hexdigest())
 

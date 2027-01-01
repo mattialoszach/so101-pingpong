@@ -11,12 +11,14 @@ import numpy as np
 
 from hardware.calibration import ARM_JOINTS
 from hardware.check_arm import MIN_MARGIN, read
-from hardware.control import IDLE_GAP_S, LIMITS, PERIOD, TICK_RAD, Stop
+from hardware.control import LIMITS, PERIOD, TICK_RAD, Stop
+from hardware.follower import glide
+from hardware.wrist_session import IDLE_GAP_S
 from vision.extrinsics import FACE, SIZE
 from vision.tracking import wrist_pose
 
 JOINTS = ("wrist_flex", "wrist_roll")
-AMPLITUDE = 16                # ticks, 1.4 degrees; the same as the December 24 step tests
+AMPLITUDE = 16                # ticks, 1.4 degrees
 FREQUENCY = 1.0
 SECONDS = 5.0
 MAX_GAP = 30                  # moving joint: ticks beyond its resting distance from the goal
@@ -126,8 +128,6 @@ def wiggle_test(follower, camera, goal, clock, log, substeps, first_frame_s):
 
 
 def wiggle(follower, camera, goal, clock, log, substeps, joint, motion, frame_wait):
-    from hardware.deploy import glide
-
     evidence, index = follower.evidence, ARM_JOINTS.index(joint)
     motor_id, base, limits = index + 1, goal[joint], evidence.arm[joint]
     if not limits.range_min + MIN_MARGIN <= base - AMPLITUDE < base + AMPLITUDE <= limits.range_max - MIN_MARGIN:

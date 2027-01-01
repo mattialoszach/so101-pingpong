@@ -1,4 +1,4 @@
-"""Two-wrist balancing with the imperfections of the real arm (configs/balance-20261231.json).
+"""Two-wrist balancing with the imperfections of the real arm (configs/sim.json).
 
 The controller sees what the real one would: a delayed, noisy ball position that is
 sometimes missing, and encoder ticks. Pan, shoulder and elbow hold their goals. Commands
@@ -11,10 +11,9 @@ import mujoco
 import numpy as np
 
 from hardware.control import FAST_LIMITS, LIMITS, Stop, bounded_step
-from sim.env import (ACTION_DIM, BIAS_M, DRIFT_DECAY, DRIFT_M, JITTER_M, TICK_RAD, BalanceEnv)
-from sim.model import CONTROL_HZ, PHYSICS_HZ, ROOT, load_profile
+from sim.env import ACTION_DIM, DRIFT_DECAY, DRIFT_M, JITTER_M, TICK_RAD, BalanceEnv
+from sim.model import CONTROL_HZ, PHYSICS_HZ, SIM, load_profile
 
-PROFILE = ROOT / "configs/balance-20261231.json"
 WRIST = slice(3, 5)
 CHUNK = 4                       # physics steps between disturbance updates (120 Hz)
 DT = 1 / CONTROL_HZ
@@ -30,7 +29,7 @@ class Sample(NamedTuple):
 class WristEnv(BalanceEnv):
     def __init__(self, profile=None, seconds=10, lean_deg=None, fast=False, launch_m_s=None):
         """`fast`: wider motion limits. `launch_m_s`: one ball speed for every launch instead of the profile's range."""
-        super().__init__(load_profile(PROFILE) if profile is None else profile)
+        super().__init__(load_profile(SIM) if profile is None else profile)
         self.max_steps = round(seconds * CONTROL_HZ)
         self.real = self.profile["balance"]
         self.limits = FAST_LIMITS if fast else LIMITS
@@ -39,7 +38,6 @@ class WristEnv(BalanceEnv):
         self.tilt = tilt_matrix(self)
         self.wrist_dofs, self.wrist_actuators = self.dofs[WRIST], self.actuators[WRIST]
         self.model.geom_condim[self.ball_geom] = 6
-        self.ball_radius_m = float(self.ball_radius)
 
     def _randomize(self):
         super()._randomize()
@@ -69,14 +67,12 @@ class WristEnv(BalanceEnv):
         background = rng.uniform(*wobble["background_mm"], 2) / 1000
         self.wobble_noise = background * np.sqrt(4 * self.wobble_z * self.wobble_w**3)
         self.play = np.deg2rad(rng.uniform(*real["play_deg"], 2)) / 2
-        self.neck = None
-        if "neck" in real:
-            neck = real["neck"]
-            self.neck_w = 2 * np.pi * np.array([rng.uniform(*neck["flex_hz"]), rng.uniform(*neck["roll_hz"])])
-            self.neck_z = rng.uniform(*neck["damping"], 2)
-            self.neck_drive = rng.uniform(*neck["drive"], 2)
-            self.neck_shift = rng.uniform(*neck["view_shift"])
-            self.neck = np.zeros((2, 2))                           # angle, speed; columns flex and roll
+        neck = real["neck"]
+        self.neck_w = 2 * np.pi * np.array([rng.uniform(*neck["flex_hz"]), rng.uniform(*neck["roll_hz"])])
+        self.neck_z = rng.uniform(*neck["damping"], 2)
+        self.neck_drive = rng.uniform(*neck["drive"], 2)
+        self.neck_shift = rng.uniform(*neck["view_shift"])
+        self.neck = np.zeros((2, 2))                               # angle, speed; columns flex and roll
         misses = real["misses"]
         self.miss_rate = rng.uniform(*misses["rate"])
 
@@ -92,38 +88,33 @@ class WristEnv(BalanceEnv):
         self.steps = 0
         super().reset(seed=seed, options=options)
         rng, data = self.np_random, self.data
+        # Rolled by hand, onto a paddle that held some tilt.
+        launch = self.real["launch"]
         start = np.rint(rng.uniform(-1, 1, ACTION_DIM) * self.real["start_offset_rad"] / TICK_RAD) * TICK_RAD
+        start[WRIST] += np.rint(rng.uniform(-1, 1, 2) * launch["start_tilt_rad"] / TICK_RAD) * TICK_RAD
         self.command_offset, self.command_rate = start.copy(), np.zeros(ACTION_DIM)
-        relative = self.rotation.T @ (data.xpos[self.ball] - data.geom_xpos[self.blade])
-        velocity = data.joint("ball_joint").qvel.copy()
-        launch = self.real.get("launch")
+        height = (self.rotation.T @ (data.xpos[self.ball] - data.geom_xpos[self.blade]))[2]
+        place, heading = rng.uniform(0, 2 * np.pi, 2)
+        distance = launch["within_m"] * np.sqrt(rng.uniform())
+        speed = rng.uniform(*launch["speed_m_s"]) if self.launch_m_s is None else self.launch_m_s
+        rolling = speed * np.array([np.cos(heading), np.sin(heading)])
         self.pushes = {}
-        if launch:                                              # rolled by hand, onto a paddle that held some tilt
-            start[WRIST] += np.rint(rng.uniform(-1, 1, 2) * launch["start_tilt_rad"] / TICK_RAD) * TICK_RAD
-            self.command_offset = start.copy()
-            place, heading = rng.uniform(0, 2 * np.pi, 2)
-            relative[:2] = launch["within_m"] * np.sqrt(rng.uniform()) * np.array([np.cos(place), np.sin(place)])
-            speed = rng.uniform(*launch["speed_m_s"]) if self.launch_m_s is None else self.launch_m_s
-            velocity[:] = 0
-            rolling = speed * np.array([np.cos(heading), np.sin(heading)])
-            if self.launch_m_s is None:
-                tick = int(rng.integers(*launch["push_ticks"]))
-                while tick < self.max_steps:
-                    heading = rng.uniform(0, 2 * np.pi)
-                    self.pushes[tick] = rng.uniform(*launch["speed_m_s"]) * np.array([np.cos(heading), np.sin(heading)])
-                    tick += int(rng.integers(*launch["push_ticks"]))
+        if self.launch_m_s is None:
+            tick = int(rng.integers(*launch["push_ticks"]))
+            while tick < self.max_steps:
+                heading = rng.uniform(0, 2 * np.pi)
+                self.pushes[tick] = rng.uniform(*launch["speed_m_s"]) * np.array([np.cos(heading), np.sin(heading)])
+                tick += int(rng.integers(*launch["push_ticks"]))
         self.target = self.home + start
         data.qpos[self.joints] = self.target
         data.qvel[:] = 0
         data.ctrl[self.actuators] = self.target
         mujoco.mj_forward(self.model, data)
         ball = data.joint("ball_joint")
-        ball.qpos[:3] = data.geom_xpos[self.blade] + self.rotation @ relative
-        ball.qvel[:] = velocity
+        ball.qpos[:3] = data.geom_xpos[self.blade] + self.rotation @ [distance * np.cos(place), distance * np.sin(place), height]
         self._set_gravity()
         mujoco.mj_forward(self.model, data)
-        if launch:
-            self._roll(rolling)
+        self._roll(rolling)
         self.goal_queue = deque([self.target.copy()] * (self.latency + 1))
         self.applied = deque([self.target.copy()] * (self.dead_substeps // CHUNK + 1))
         self.wobble = np.zeros((2, 2))                             # displacement, speed
@@ -139,19 +130,12 @@ class WristEnv(BalanceEnv):
         self.stale = False
         return self.sense(), {}
 
-    def true_lean(self):
-        """What a perfect level reading would give the filter: rolling acceleration with the arm at home."""
-        data = mujoco.MjData(self.model)
-        data.qpos[self.joints] = self.home
-        mujoco.mj_forward(self.model, data)
-        return 0.6 * (data.geom_xmat[self.blade].reshape(3, 3).T @ self.model.opt.gravity)[:2]
-
     def _roll(self, velocity):
         """Add a rolling motion in the blade plane: speed plus matching spin, as from a hand; sliding would lose 40%."""
         across, along = self.rotation[:, 0], self.rotation[:, 1]
         ball = self.data.joint("ball_joint")
         ball.qvel[:3] += velocity[0] * across + velocity[1] * along
-        spin = (velocity[0] * along - velocity[1] * across) / self.ball_radius_m
+        spin = (velocity[0] * along - velocity[1] * across) / self.ball_radius
         turned = np.zeros(9)
         mujoco.mju_quat2Mat(turned, ball.qpos[3:7])
         ball.qvel[3:] += turned.reshape(3, 3).T @ spin
@@ -191,26 +175,24 @@ class WristEnv(BalanceEnv):
         self.slack = np.clip(self.slack - (angle - self.wrist_seen), -self.play, self.play)
         self.wrist_seen = angle
         slope = self.tilt[:, WRIST] @ self.slack
-        if self.neck is not None:                                  # the paddle lags on its neck like on a spring
-            angle, rate = self.neck
-            rate = rate + dt * (-self.neck_w**2 * angle - 2 * self.neck_z * self.neck_w * rate - self.neck_drive * jerkless)
-            self.neck = np.array([angle + rate * dt, rate])
-            slope = slope + self.tilt[:, WRIST] @ self.neck[0]
+        angle, rate = self.neck                                    # the paddle lags on its neck like on a spring
+        rate = rate + dt * (-self.neck_w**2 * angle - 2 * self.neck_z * self.neck_w * rate - self.neck_drive * jerkless)
+        self.neck = np.array([angle + rate * dt, rate])
+        slope = slope + self.tilt[:, WRIST] @ self.neck[0]
         # tilt_matrix is rolling acceleration (0.6 g sin); a force on the ball needs the full m g sin.
         push = slope / 0.6 - acceleration
         mass = self.model.body_mass[self.ball]
         self.data.xfrc_applied[self.ball, :3] = self.rotation[:, :2] @ (mass * push)
 
     def step(self, action):
-        """`action`: five goal changes as in BalanceEnv, or two for the wrist."""
+        """`action`: goal changes in units of ACTION_SCALE, for all five joints or just the two of the wrist."""
         action = np.asarray(action, dtype=float)
         if action.shape == (2,):
             action = np.r_[0.0, 0.0, 0.0, action]
         stopped = False
         if not self.stale:
             try:
-                target, rate, _ = bounded_step(action, self.command_offset, self.command_rate, DT, encoder_grid=True,
-                                               limits=self.limits)
+                target, rate, _ = bounded_step(action, self.command_offset, self.command_rate, self.limits)
                 stopped = bool(np.any(np.abs(target - self.encoder) > self.limits.following_error_rad))
                 if not stopped:
                     self.command_offset, self.command_rate = target, rate
@@ -231,8 +213,7 @@ class WristEnv(BalanceEnv):
         self.speed_history.append(float(np.linalg.norm(position - self.ball_history[-1]) / DT))
         self.ball_history.append(position.copy())
         seen = position.copy()
-        if self.neck is not None:                                  # a dipping tip looks closer to the camera
-            seen[1] += self.neck_shift * self.neck[0, 0] * (0.1 + position[1])
+        seen[1] += self.neck_shift * self.neck[0, 0] * (0.1 + position[1])     # a dipping tip looks closer
         self.seen_history.append(seen)
         self.drift *= DRIFT_DECAY
         self.drift += np.sqrt(1 - DRIFT_DECAY**2) * self.np_random.normal(size=2) * DRIFT_M * self.noise
@@ -247,7 +228,7 @@ class WristEnv(BalanceEnv):
         unstable = bool(self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number)
         terminated = bool(fell or stopped or unstable)
         truncated = self.steps >= self.max_steps
-        self.stale = self.late_frame()
+        self.stale = (self.steps + self.late_phase) % self.late_period == 0
         info = dict(dist=distance, latency=self.latency, bad_qacc=unstable, safety_stop=stopped,
                     is_success=truncated and not terminated)
         return self.sense(), 0.0, terminated, truncated, info

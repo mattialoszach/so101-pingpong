@@ -9,9 +9,8 @@ from pathlib import Path
 import numpy as np
 
 from hardware.wrist_control import Gains
-from sim.eval_wrist import GAINS, job, show, summary
-from sim.model import ROOT
-from sim.wrist_env import PROFILE
+from sim.eval_wrist import job, show, summary
+from sim.model import GAINS
 
 # name: (start, spread of its logarithm)
 SEARCH = dict(lead=(2.0, 0.4), frequency=(2.5, 0.3), damping=(0.9, 0.25), position_noise_m=(0.002, 0.6), along_noise_m=(0.004, 0.6),
@@ -47,7 +46,7 @@ def main():
     base = asdict(Gains())
 
     def works(vectors, seeds):
-        return [("classic", {**base, **dict(zip(names, np.exp(vector).tolist()))}, lean, args.seconds, list(seeds), PROFILE)
+        return [("classic", {**base, **dict(zip(names, np.exp(vector).tolist()))}, lean, None, args.seconds, list(seeds))
                 for vector in vectors for lean in args.lean]
 
     def score(pool, vectors, seeds):
@@ -69,10 +68,10 @@ def main():
         gains = {**base, **{name: float(f"{value:.3g}") for name, value in zip(names, np.exp(center))}}
         for lean in args.lean:
             seeds = np.array_split(np.arange(400000, 400300), 16)
-            rows = pool.map(job, [("classic", gains, lean, 10, part.tolist(), PROFILE) for part in seeds])
+            rows = pool.map(job, [("classic", gains, lean, None, 10, part.tolist()) for part in seeds])
             show(f"tuned, lean {lean:g}", summary([row for part in rows for row in part]))
     args.output.write_text(json.dumps(dict(
-        source=f"sim.tune_wrist on {PROFILE.relative_to(ROOT)}, leans {args.lean}", gains=gains), indent=2) + "\n")
+        source=f"sim.tune_wrist, leans {args.lean}", gains=gains), indent=2) + "\n")
     print("Saved", args.output)
 
 

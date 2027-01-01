@@ -1,0 +1,74 @@
+{
+  "base": "mount.json",
+  "source": "The mount plus everything that makes the real arm harder than a clean simulation: soft servos with friction and dead time, camera delay, missed detections, paddle lean, wobble, grip play, a flexing paddle neck and balls rolled by hand. Fitted to step tests and balancing logs where the notes say so, otherwise assumed.",
+  "randomization": {
+    "ball_noise": 1.0,
+    "ball_mass_scale": [0.85, 1.2],
+    "friction_scale": [0.6, 1.4],
+    "kv_scale": [0.3, 1.5]
+  },
+  "sts_servo": {
+    "note": "Three held joints. Load rose about 0.27 per mille per tick per unit of P; 2.94 Nm stall. Friction from the logged holding load; pan and roll are guesses.",
+    "p": 96,
+    "kp_per_p_nm_rad": 0.5175,
+    "kp_scale": [0.6, 1.5],
+    "friction_nm": [0.1, 0.3, 0.68, 0.31, 0.1],
+    "friction_scale": [0.5, 1.5],
+    "torque_limit_nm": 2.058,
+    "torque_scale": [0.85, 1.0]
+  },
+  "sensing": {
+    "note": "Wiggle test: 43 ms image age, 1-2 periods here. One camera frame in about 37 arrives a period late.",
+    "ball_delay_ticks": [1, 2],
+    "late_frame_period": [30, 45]
+  },
+  "balance": {
+    "start_offset_rad": 0.01,
+    "lean_deg": [0, 2],
+    "droop_deg": 0.5,
+    "wobble": {
+      "note": "3 Hz ringing from the pan step tests. Wrist steps of 16 ticks moved the other encoders 0-2 ticks, about 0.5 mm at the paddle: coupling 0.02 m/rad. Background is assumed.",
+      "hz": [3, 4],
+      "damping": [0.04, 0.12],
+      "coupling_m_rad": [0, 0.02],
+      "background_mm": [0, 0.2]
+    },
+    "play_deg": [0, 0.4],
+    "rolling_friction_m": [0, 0.0002],
+    "misses": {
+      "note": "The roundness check rejected a ball at about 0.26 m/s. Rates are assumed.",
+      "rate": [0.01, 0.08],
+      "fast_rate": 0.35,
+      "fast_speed_m_s": [0.1, 0.3],
+      "repeat": 0.4
+    },
+    "wrist_servo": {
+      "note": "Fitted to the wrist step tests at P=64, D=32: 0.6-0.7 encoder ticks RMS. The dead time comes on top of 0-1 periods of command latency.",
+      "kp": [66.6, 53.3],
+      "kv": [1.56, 0.91],
+      "friction_nm": [0.015, 0.087],
+      "armature": [0.0177, 0.0182],
+      "dead_time_s": 0.024,
+      "kp_scale": [0.7, 1.6],
+      "kv_scale": [0.5, 1.5],
+      "friction_scale": [0.5, 3.0],
+      "dead_time_scale": [0.7, 1.35],
+      "max_latency": 1
+    },
+    "neck": {
+      "note": "Fitted to 104 s of real balancing: flex about 4 Hz with damping 0.15-0.3 lowers the ball residual from 1.03 to 0.78 mm; roll 8-10 Hz. drive: paddle acceleration per joint acceleration. view_shift: apparent ball shift along the handle per rad of neck flex and metre from the neck (fit -0.5 to -1.9).",
+      "flex_hz": [3.5, 7],
+      "roll_hz": [7, 12],
+      "damping": [0.08, 0.35],
+      "drive": [0.7, 2.2],
+      "view_shift": [-1.6, -0.4]
+    },
+    "launch": {
+      "note": "Hand rolls reached 0.1-0.25 m/s in the logs. A resumed run starts from the tilt it held.",
+      "speed_m_s": [0, 0.25],
+      "within_m": 0.045,
+      "start_tilt_rad": 0.05,
+      "push_ticks": [75, 180]
+    }
+  }
+}

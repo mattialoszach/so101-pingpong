@@ -1,17 +1,12 @@
-"""Parallel BalanceEnvs: n_workers processes, each stepping envs_per_worker envs per pipe message (an env step is only ~0.25 ms,
+"""Parallel environments: n_workers processes, each stepping envs_per_worker envs per pipe message (an env step is only ~0.25 ms,
 so one message per env would cost more than the physics).
 
 step() auto-resets finished envs and returns (obs, rew, terminated, truncated, final_obs, episodes):
 final_obs = the real last obs of a finished episode (for value bootstrapping at the time limit), episodes = stats of finished episodes.
 """
-from __future__ import annotations
-
 import multiprocessing as mp
 
 import numpy as np
-
-from sim.env import BalanceEnv
-from sim.ram import check_ram
 
 
 def _worker(conn, env_class, env_kwargs, seeds):
@@ -41,7 +36,7 @@ def _worker(conn, env_class, env_kwargs, seeds):
                 if terminated[index] or truncated[index]:
                     final[index] = state
                     episodes.append(dict(ret=ret[index], length=int(length[index]),
-                                         success=info["is_success"], latency=info["latency"]))
+                                         success=info["is_success"]))
                     ret[index], length[index] = 0.0, 0
                     state, _ = env.reset()
                 obs[index] = state
@@ -51,10 +46,8 @@ def _worker(conn, env_class, env_kwargs, seeds):
             return
 
 
-class VecBalanceEnv:
-    def __init__(self, n_workers: int = 6, envs_per_worker: int = 4, seed: int = 0, env_class=BalanceEnv, **env_kwargs):
-        check_ram(1.5 * 135 * n_workers * envs_per_worker,
-                  "Use fewer envs and raise --steps to keep the batch size, see the README.")
+class VecEnv:
+    def __init__(self, env_class, n_workers: int, envs_per_worker: int, seed: int = 0, **env_kwargs):
         ctx = mp.get_context("spawn")
         self.n_envs = n_workers * envs_per_worker
         self.conns, self.procs = [], []

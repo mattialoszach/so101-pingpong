@@ -6,7 +6,6 @@ dependencies = [
     "gymnasium==1.4.0",
     "mujoco==3.17.0",
     "numpy==2.2.6",
-    "psutil==7.2.2",
     "torch==2.11.0",
 ]
 

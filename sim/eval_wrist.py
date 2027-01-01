@@ -1,26 +1,44 @@
-"""Seeded evaluation of two-wrist controllers in sim.wrist_env, in parallel."""
+"""Compare controllers on the same seeded simulated runs, in parallel."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
 
 import numpy as np
+import torch
 
-from hardware.wrist_control import Gains, WristController, gains_from
-from sim.model import CONTROL_HZ, load_profile
-from sim.wrist_env import PROFILE, WristEnv
+from hardware.wrist_control import WristController, gains_from
+from hardware.wrist_session import CONTROLLERS
+from sim.model import CONTROL_HZ, GAINS, ROOT, SIM, load_profile
+from sim.wrist_env import WristEnv
+from sim.wrist_policy import FAST_SCALE, SCALE, LearnedController, load_actor
 
-GAINS = PROFILE.parent / "wrist-gains.json"
+
 _ENVS = {}
 
 
-def environment(lean, seconds, profile):
-    key = (lean, seconds, str(profile))
-    if key not in _ENVS:
-        _ENVS[key] = WristEnv(load_profile(profile), seconds, lean)
-    return _ENVS[key]
+def controller_for(env, name, gains=None):
+    """A function that makes a fresh controller; `name` from CONTROLLERS or the path of a trained policy."""
+    if name == "classic":
+        gains = gains_from(gains or json.loads(GAINS.read_text())["gains"])
+    else:
+        torch.set_num_threads(1)
+        actor, trained = load_actor(ROOT / f"weights/{name}.pt" if name in CONTROLLERS else name)
+        gains = replace(gains_from(trained["gains"]), delay=1)          # as on the arm
+        scale = FAST_SCALE if trained["fast"] else SCALE
+
+    def make():
+        controller = WristController(env.tilt, gains)
+        if name != "classic":
+            controller = LearnedController(actor, trained["mode"], controller, scale)
+        return lambda sample: controller.act(sample.ball_m, sample.angles, sample.target, sample.fresh)
+    return make
+
+
+def is_fast(name):
+    return name != "classic" and load_actor(ROOT / f"weights/{name}.pt" if name in CONTROLLERS else name)[1]["fast"]
 
 
 def episode(env, controller, seed):
@@ -45,37 +63,13 @@ def episode(env, controller, seed):
                 reversals_s=float(np.mean([(np.diff(sign) != 0).sum() for sign in signs]) / seconds))
 
 
-def classic(env, values):
-    """`lean_known_deg` in `values`: the lean was measured beforehand, wrong by this much."""
-    gains, known = gains_from(values), values.get("lean_known_deg")
-
-    def make():
-        lean = error = None
-        if known is not None:
-            error = 0.6 * 9.81 * np.deg2rad(known)
-            angle = np.random.default_rng(env.np_random_seed + 9).uniform(0, 2 * np.pi)
-            lean = env.true_lean() + error * np.array([np.cos(angle), np.sin(angle)])
-        controller = WristController(env.tilt, gains, lean, error)
-        return lambda sample: controller.act(sample.ball_m, sample.angles, sample.target, sample.fresh)
-    return make
-
-
-def policy(env, path):
-    from sim.wrist_policy import load_policy
-    return load_policy(env, path)
-
-
 def job(work):
-    kind, values, lean, seconds, seeds, profile = work
-    env = environment(lean, seconds, profile)
-    make = (classic if kind == "classic" else policy)(env, values)
-    return [episode(env, make, seed) for seed in seeds]
-
-
-def evaluate(pool, kind, values, lean, seeds, seconds=10, profile=PROFILE, parts=16):
-    chunks = [chunk.tolist() for chunk in np.array_split(np.asarray(seeds), parts) if len(chunk)]
-    rows = pool.map(job, [(kind, values, lean, seconds, chunk, profile) for chunk in chunks])
-    return [row for part in rows for row in part]
+    name, gains, lean, speed, seconds, seeds = work
+    key = (is_fast(name), lean, speed, seconds)
+    if key not in _ENVS:
+        _ENVS[key] = WristEnv(load_profile(SIM), seconds, lean, fast=key[0], launch_m_s=speed)
+    make = controller_for(_ENVS[key], name, gains)
+    return [episode(_ENVS[key], make, seed) for seed in seeds]
 
 
 def summary(rows):
@@ -94,32 +88,32 @@ def show(label, result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gains", type=Path, default=GAINS)
-    parser.add_argument("--policy", type=Path, nargs="*", default=[], help="trained wrist policies to compare")
-    parser.add_argument("--profile", type=Path, default=PROFILE)
-    parser.add_argument("--lean-known", type=float, help="classic: lean measured before the run, off by this many degrees")
-    parser.add_argument("--lean", type=float, nargs="+", default=[0, 1, 2])
-    parser.add_argument("--episodes", type=int, default=500)
+    parser.add_argument("controllers", nargs="*", default=list(CONTROLLERS), metavar="controller",
+                        help=f"{', '.join(CONTROLLERS)} or a policy file (default: all five)")
+    parser.add_argument("--gains", type=Path, default=GAINS, help="for the classic controller")
+    parser.add_argument("--lean", type=float, nargs="+", default=[1])
+    parser.add_argument("--speed", type=float, nargs="+", default=[None],
+                        help="roll the ball once at this speed (m/s) instead of random rolls and pushes")
+    parser.add_argument("--episodes", type=int, default=300)
     parser.add_argument("--seed", type=int, default=500000, help="tuning and training never use seeds from 500000")
     parser.add_argument("--seconds", type=int, default=10)
     parser.add_argument("--workers", type=int, default=os.cpu_count() - 2)
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
-    values = json.loads(args.gains.read_text())["gains"] if args.gains.exists() else asdict(Gains())
-    if args.lean_known is not None:
-        values = {**values, "lean_known_deg": args.lean_known}
-    contenders = [("classic", "classic", values)] + [(path.stem, "policy", str(path)) for path in args.policy]
-    results = {}
+    gains = json.loads(args.gains.read_text())["gains"]
+    seeds = np.array_split(np.arange(args.seed, args.seed + args.episodes), 16)
+    results = []
     with ProcessPoolExecutor(args.workers) as pool:
         for lean in args.lean:
-            for name, kind, setting in contenders:
-                rows = evaluate(pool, kind, setting, lean, range(args.seed, args.seed + args.episodes), args.seconds, args.profile)
-                results[f"{name} lean {lean:g}"] = summary(rows)
-                show(f"{name}, lean {lean:g} deg", results[f"{name} lean {lean:g}"])
+            for speed in args.speed:
+                for name in args.controllers:
+                    work = [(name, gains, lean, speed, args.seconds, part.tolist()) for part in seeds if len(part)]
+                    result = summary([row for rows in pool.map(job, work) for row in rows])
+                    results.append(dict(controller=Path(name).stem, lean_deg=lean, speed_m_s=speed, **result))
+                    show(f"{Path(name).stem}, lean {lean:g}" + ("" if speed is None else f", {100 * speed:g} cm/s"), result)
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(dict(seed=args.seed, seconds=args.seconds, profile=str(args.profile),
-                                             gains=values, results=results), indent=2))
+        args.json.write_text(json.dumps(dict(seed=args.seed, seconds=args.seconds, results=results), indent=2))
 
 
 if __name__ == "__main__":

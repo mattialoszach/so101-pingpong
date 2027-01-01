@@ -109,4 +109,4 @@ def print_target(path):
 
 
 if __name__ == "__main__":
-    print_target(Path("output/pdf/so101-paddle-1-a4.pdf"))
+    print_target(Path("docs/paddle-target.pdf"))

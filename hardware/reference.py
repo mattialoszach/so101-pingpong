@@ -1,5 +1,6 @@
 """Collect a supported, torque-off arm reference one read-only snapshot at a time."""
 import argparse
+from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -7,12 +8,93 @@ import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import numpy as np
+
 from hardware.calibration import ARM_JOINTS, DEFAULT_FILE, load_arm_calibration
-from hardware.check_arm import MAX_TILT_DEG, capture, checked_ticks
-from hardware.check_direction import check_displacement, compare
+from hardware.check_arm import MAX_SPREAD, MAX_TILT_DEG, MIN_MARGIN, capture, checked_ticks, read
+from hardware.control import LIMITS, TICK_RAD, Stop
+from sim.model import ROOT
 
 
-DEFAULT_START = Path(__file__).resolve().parents[1] / "outputs/hardware/default-start.json"
+DEFAULT_START = ROOT / "outputs/hardware/default-start.json"
+# A hand return cannot repeat a pose to a few ticks. The sign comes from the
+# before/displaced pair; the return only shows the motion was reversible.
+RETURN_FRACTION = 1 / 3
+RETURN_OTHERS = 20
+
+
+@dataclass(frozen=True)
+class Reference:
+    arm: dict
+    home: dict
+    signs: dict
+    serial: str
+
+    def sample(self, bus, torque=0):
+        ticks = {}
+        for motor_id, joint in enumerate(ARM_JOINTS, 1):
+            if read(bus, motor_id, "torque_enable", retries=0) != torque:
+                raise Stop(f"{joint}: expected torque {'on' if torque else 'off'}")
+            position = read(bus, motor_id, "present_position", retries=0)
+            motor = self.arm[joint]
+            if (type(position) is not int or not motor.range_min + MIN_MARGIN <= position
+                    <= motor.range_max - MIN_MARGIN):
+                raise Stop(f"{joint}: invalid encoder reading or insufficient range margin")
+            ticks[joint] = position
+        offsets = [self.signs[name] * (ticks[name] - self.home[name]) for name in ARM_JOINTS]
+        return ticks, np.asarray(offsets) * TICK_RAD
+
+    def preview_ticks(self, offsets, limits=LIMITS):
+        if len(offsets) != len(ARM_JOINTS):
+            raise Stop("Expected five proposed tick offsets")
+        goals = {}
+        for joint, offset in zip(ARM_JOINTS, offsets):
+            motor = self.arm[joint]
+            if type(offset) is not int or abs(offset) > limits.target_offset_rad / TICK_RAD:
+                raise Stop(f"{joint}: invalid proposed tick offset")
+            goal = self.home[joint] + self.signs[joint] * offset
+            if not motor.range_min + MIN_MARGIN <= goal <= motor.range_max - MIN_MARGIN:
+                raise Stop(f"{joint}: proposed tick outside range margin")
+            goals[joint] = goal
+        return goals
+
+
+def load_reference(path, calibration, serial):
+    """Level pose and direction of every joint, checked against the saved readings."""
+    arm = load_arm_calibration(calibration)
+    manifest = json.loads(path.read_text())
+    ticks, signs = validate(manifest, path.parent, arm, serial)
+    return Reference(arm, ticks, signs, serial)
+
+
+def check_displacement(before, displaced, joint, direction):
+    if joint not in ARM_JOINTS or direction not in ("positive", "negative"):
+        raise ValueError("Expected an arm joint and an independently observed model direction")
+    for name in ARM_JOINTS:
+        if name != joint and abs(displaced[name] - before[name]) > MAX_SPREAD:
+            raise ValueError(f"{name} also changed by {displaced[name] - before[name]:+d} ticks; direction is ambiguous")
+    delta = displaced[joint] - before[joint]
+    if not 3 * MAX_SPREAD <= abs(delta) <= 120:
+        raise ValueError(f"{joint}: {delta:+d} ticks, expected {3 * MAX_SPREAD}–120 ticks in either direction")
+    sign = 1 if (delta > 0) == (direction == "positive") else -1
+    return dict(joint=joint, observed_direction=direction, delta_ticks=delta, provisional_sign=sign)
+
+
+def compare(reports, arm, joint, direction):
+    adapter = reports[0].get("adapter_serial")
+    if not adapter or any(report.get("adapter_serial") != adapter for report in reports):
+        raise ValueError("Require three reports from the same identified adapter")
+    start, changed, end = [datetime.fromisoformat(report["checked_at"]) for report in reports]
+    if not start < changed < end:
+        raise ValueError("Reports must be in chronological order")
+    before, displaced, returned = [checked_ticks(report, arm) for report in reports]
+    result = check_displacement(before, displaced, joint, direction)
+    for name in ARM_JOINTS:
+        allowed = abs(result["delta_ticks"]) * RETURN_FRACTION if name == joint else RETURN_OTHERS
+        if abs(returned[name] - before[name]) > allowed:
+            raise ValueError(f"{name} did not return near its starting reading "
+                             f"({returned[name] - before[name]:+d} ticks, allowed ±{allowed:.0f})")
+    return result
 
 
 def session_file(folder):
@@ -185,7 +267,7 @@ def collect(args):
     else:
         manifest["home"] = saved.name
     if save_progress(args.folder, manifest, arm, args.serial) == final:
-        print(f"Evidence complete: {final}. Run offline preflight; no motion authorized.")
+        print(f"Evidence complete: {final}. No motion authorized.")
     else:
         status(manifest)
 

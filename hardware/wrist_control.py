@@ -11,10 +11,10 @@ from dataclasses import dataclass, fields
 
 import numpy as np
 
+from sim.env import ACTION_SCALE
 from sim.model import CONTROL_HZ
 
 DT = 1 / CONTROL_HZ
-STEP_RAD = 0.04                 # largest goal change per period, as BalanceEnv.action_scale
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,7 @@ class WristController:
         self.targets.clear()
 
     def act(self, ball_m, angles, target, fresh=True):
-        """Five goal changes in units of STEP_RAD. `target` is the goal the servos hold (rad from home)."""
+        """Five goal changes in units of ACTION_SCALE. `target` is the goal the servos hold (rad from home)."""
         g = self.gains
         self.filter.update(ball_m if fresh else None, angles)
         self.targets.append(np.array(target[3:5]))
@@ -116,7 +116,7 @@ class WristController:
         goal = self.inverse @ (wanted - self.tilt[:, :3] @ angles[:3]) + self.offset
         goal = np.clip(goal, -g.limit_rad, g.limit_rad)
         action = np.zeros(5)
-        action[3:5] = np.clip((goal - target[3:5]) / STEP_RAD, -1, 1)
+        action[3:5] = np.clip((goal - target[3:5]) / ACTION_SCALE, -1, 1)
         return action
 
 

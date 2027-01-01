@@ -35,7 +35,7 @@ def draw_status(canvas, status, warning):
 
 
 class SetupWindow:
-    def __init__(self, serial, camera, seconds, controller="policy"):
+    def __init__(self, serial, camera, seconds, controller):
         self.root = tk.Tk()
         self.root.title("SO-101  /  Paddle balance")
         self.root.resizable(False, False)
@@ -155,7 +155,7 @@ class SetupWindow:
         self.ask("Before enabling torque", [
             "Keep a tested motor-power cutoff within reach. Keyboard shortcuts are not emergency stops.",
             "Keep the arm on its support and the ball off. Clear people, cables and the taped jaw.",
-            f"The next panel lets you enable torque on IDs 1-5. Policy targets are limited to ±{limit} rad per joint from level.",
+            f"The next panel lets you enable torque on IDs 1-5. The wrist goals are limited to ±{limit} rad from level.",
             "Remove support, clear your hands, then click Check & correct sag. The arm may move. Keep the ball off until the camera opens.",
         ], [("approve", "Continue to torque check")], status="POWERED SESSION   /   NO COMMANDS SENT", warning=True)
         self.root.withdraw()
@@ -211,7 +211,7 @@ class SetupWindow:
         self.header("SESSION ENDED" if safe else "TORQUE NOT VERIFIED", not safe)
         self.text(307, 81, "Session complete" if not totals["stopped"] else "Session stopped", 31, bold=True)
         attempts = len(totals.get("attempts", [])) or 1
-        self.text(308, 158, f"{attempts} attempt{'s' if attempts != 1 else ''}    /    {totals['commands']} policy commands    /    {totals['frames']} frames", 18)
+        self.text(308, 158, f"{attempts} attempt{'s' if attempts != 1 else ''}    /    {totals['commands']} commands    /    {totals['frames']} frames", 18)
         self.text(308, 208, str(totals["reason"])[:300], 16, MUTED, width=610)
         message = "Torque off verified. Disconnect motor power." if totals["torque"] == "released" else "Torque was not enabled."
         self.text(308, 365, message if safe else "Cut motor power now. Torque may still be on.", 18, WHITE, bold=True)
